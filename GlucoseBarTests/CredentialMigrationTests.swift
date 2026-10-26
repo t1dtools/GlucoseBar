@@ -248,4 +248,72 @@ final class CredentialMigrationTests: XCTestCase {
         XCTAssertFalse(CredentialSyncMode.local.isSynchronizable)
         XCTAssertTrue(CredentialSyncMode.iCloudKeychain.isSynchronizable)
     }
+
+    // MARK: - Never lose the only copy
+
+    /// The failure that lost a credential: the write reported success, so the
+    /// plaintext copy was deleted, but the value was not readable afterwards.
+    /// The read-back check must keep the stored copy instead.
+    func testWriteThatCannotBeReadBackKeepsTheStoredCopy() throws {
+        let id = UUID()
+        seedLegacy([.nightscoutToken: "token"], for: id)
+        credentials.hidesWritesFromReads = true
+
+        let store = makeStore(id)
+
+        XCTAssertEqual(store.nsSecret, "token", "the value must still be usable this session")
+        XCTAssertEqual(
+            defaults.string(forKey: legacyKey(id, .nightscoutToken)), "token",
+            "the stored copy must survive a write that cannot be read back"
+        )
+    }
+
+    /// A failed read leaves the field empty in memory. That emptiness must not be
+    /// mistaken for the user clearing the field and delete the credential.
+    func testFailedReadDoesNotMakeAnEmptySaveDeleteTheCredential() throws {
+        let id = UUID()
+        let store = makeStore(id)
+        store.nsSecret = "token"
+        store.saveInternal()
+        XCTAssertEqual(try credentials.secret(for: .nightscoutToken, sourceId: id), "token")
+
+        // Next launch: the keychain cannot be read, so the field loads empty.
+        credentials.failsReads = true
+        let reloaded = makeStore(id)
+        XCTAssertEqual(reloaded.nsSecret, "")
+
+        // Something saves (a settings change, say) with that empty value.
+        credentials.failsReads = false
+        reloaded.saveInternal()
+
+        XCTAssertEqual(
+            try credentials.secret(for: .nightscoutToken, sourceId: id), "token",
+            "an empty value caused by a failed read must not delete the stored credential"
+        )
+        XCTAssertNotNil(reloaded.credentialSaveError, "and it should say so rather than fail silently")
+    }
+
+    /// Clearing the field deliberately still removes the credential.
+    func testDeliberatelyClearingACredentialStillDeletesIt() throws {
+        let id = UUID()
+        let store = makeStore(id)
+        store.nsSecret = "token"
+        store.saveInternal()
+
+        store.nsSecret = ""
+        store.saveInternal()
+
+        XCTAssertNil(try credentials.secret(for: .nightscoutToken, sourceId: id))
+    }
+
+    func testPresenceDescriptionReportsEachFieldWithoutValues() throws {
+        let id = UUID()
+        try credentials.setSecret("s3cret", for: .nightscoutToken, sourceId: id)
+
+        let description = credentials.presenceDescription(for: id)
+
+        XCTAssertTrue(description.contains("nsSecret=in-memory"))
+        XCTAssertTrue(description.contains("dxPassword=absent"))
+        XCTAssertFalse(description.contains("s3cret"), "presence must never include the value")
+    }
 }

@@ -13,18 +13,34 @@ import Security
 /// `account` set to `"<sourceUUID>.<field>"`, mirroring the namespaced
 /// `UserDefaults` keys they replace.
 ///
-/// Three details are load-bearing:
+/// Four details are load-bearing, and the first two exist because getting them
+/// wrong lost a user's credentials:
 ///
-/// * **Reads ask for both classes** (`kSecAttrSynchronizableAny`). An item written
-///   as synchronizable is *not* returned by a query that asks only for
-///   non-synchronizable items, so a query that named its class would silently stop
-///   finding credentials if the iCloud Keychain toggle were ever flipped.
-/// * **Writes name their class** and then remove the other copy, so each
-///   (source, field) has exactly one item and the storage class never depends on
-///   what an earlier version happened to write.
-/// * **`kSecUseDataProtectionKeychain` is attempted, not probed.** See
-///   `run(_:)`.
+/// * **Reads search both stores.** `kSecUseDataProtectionKeychain` selects the
+///   modern store; the legacy login keychain is what an ad-hoc or unsigned build
+///   falls back to. Which store holds an item depends on which build wrote it, so
+///   reading only the "current" one makes credentials silently unreachable.
+/// * **Writes are verified by reading back**, and only then is any other copy
+///   removed. A write that reports success but does not persist must never be
+///   treated as durable.
+/// * **Reads ask for both classes** (`kSecAttrSynchronizableAny`), because an item
+///   written as synchronizable is not returned by a query that asks only for
+///   non-synchronizable items.
+/// * **The cross-class cleanup only runs on the modern store**, the only one where
+///   the two classes are genuinely distinct. The legacy keychain is a single item
+///   space and ignores the flag when matching, so a delete carrying
+///   `kSecAttrSynchronizable: true` there matches an item written as
+///   non-synchronizable — it deleted the item that had just been stored.
 struct KeychainCredentialStore: CredentialStoring {
+
+    /// The two stores a credential can live in.
+    enum Backend: CaseIterable {
+        case dataProtection
+        case legacy
+
+        var queryValue: Bool { self == .dataProtection }
+        var name: String { self == .dataProtection ? "modern" : "login" }
+    }
 
     /// Overridable so the integration test can use a scratch service name instead
     /// of touching the app's real items.
@@ -38,17 +54,151 @@ struct KeychainCredentialStore: CredentialStoring {
         Logger(subsystem: "tools.t1d.GlucoseBar", category: "credentials")
     }
 
+    /// The store to write to, and to try first when reading.
+    ///
+    /// The modern store is preferred because it is what makes `kSecAttrAccessible`
+    /// meaningful on macOS. Ad-hoc and unsigned builds cannot use it
+    /// (`errSecMissingEntitlement`, -34018) and learn that from the first failed
+    /// operation rather than from a probe: a probe reads an item that does not
+    /// exist, gets `errSecItemNotFound`, and never sees the entitlement error.
+    private var preferredBackend: Backend {
+        BackendState.shared.dataProtectionUsable ? .dataProtection : .legacy
+    }
+
+    private var readOrder: [Backend] {
+        preferredBackend == .dataProtection ? [.dataProtection, .legacy] : [.legacy, .dataProtection]
+    }
+
     // MARK: - CredentialStoring
 
     func secret(for field: CredentialField, sourceId: UUID) throws -> String? {
-        var result: CFTypeRef?
+        var lastError: Error?
 
-        let status = try run { useDataProtection in
-            var query = baseQuery(field, sourceId, synchronizable: kSecAttrSynchronizableAny, useDataProtection: useDataProtection)
-            query[kSecMatchLimit] = kSecMatchLimitOne
-            query[kSecReturnData] = true
-            return SecItemCopyMatching(query as CFDictionary, &result)
+        for backend in readOrder {
+            do {
+                if let value = try read(field, sourceId: sourceId, backend: backend) {
+                    // Found in the store this build does not normally use — move it
+                    // forward so the next launch reads it directly.
+                    if backend != preferredBackend {
+                        logger.dlog("\(field.rawValue) was in the \(backend.name) keychain; moving it to the \(preferredBackend.name) one", category: "credentials", level: .default)
+                        do {
+                            try write(value, for: field, sourceId: sourceId, mode: CredentialSyncPreference.mode)
+                        } catch {
+                            // The value is still readable where it is, so do not fail.
+                            logger.dlog("Could not move \(field.rawValue) to the \(preferredBackend.name) keychain: \(error)", category: "credentials", level: .error)
+                        }
+                    }
+                    return value
+                }
+            } catch {
+                lastError = error
+            }
         }
+
+        if let lastError { throw lastError }
+        return nil
+    }
+
+    func setSecret(_ secret: String, for field: CredentialField, sourceId: UUID) throws {
+        try write(secret, for: field, sourceId: sourceId, mode: CredentialSyncPreference.mode)
+    }
+
+    func deleteSecret(for field: CredentialField, sourceId: UUID) throws {
+        var lastError: Error?
+        for backend in usableBackends {
+            for synchronizable in [false, true] {
+                do {
+                    try delete(field, sourceId: sourceId, backend: backend, synchronizable: synchronizable)
+                } catch {
+                    lastError = error
+                }
+            }
+        }
+        if let lastError { throw lastError }
+    }
+
+    func deleteAll(for sourceId: UUID) throws {
+        for field in CredentialField.allCases {
+            try deleteSecret(for: field, sourceId: sourceId)
+        }
+    }
+
+    func deleteAllSecrets() throws {
+        var lastError: Error?
+        for backend in usableBackends {
+            for synchronizable in [false, true] {
+                let query: [CFString: Any] = [
+                    kSecClass: kSecClassGenericPassword,
+                    kSecAttrService: service,
+                    kSecAttrSynchronizable: synchronizable,
+                    kSecUseDataProtectionKeychain: backend.queryValue,
+                ]
+                let status = SecItemDelete(query as CFDictionary)
+
+                if status == errSecMissingEntitlement, backend == .dataProtection {
+                    BackendState.shared.fallBackToLegacyKeychain(logger: logger)
+                    continue
+                }
+                guard status == errSecSuccess || status == errSecItemNotFound else {
+                    lastError = CredentialStoreError.keychain(status: status)
+                    continue
+                }
+            }
+        }
+        if let lastError { throw lastError }
+    }
+
+    func migrateSecrets(for sourceId: UUID, to mode: CredentialSyncMode) throws {
+        for field in CredentialField.allCases {
+            // Reads accept either store, so this also picks up a copy written before
+            // the toggle was flipped, or by a differently signed build.
+            guard let existing = try secret(for: field, sourceId: sourceId) else { continue }
+            try write(existing, for: field, sourceId: sourceId, mode: mode)
+        }
+    }
+
+    /// Presence only — which store holds each field, never a value. Used by the
+    /// debug screen to tell "stored where this build does not look" apart from
+    /// "not stored at all".
+    func presenceDescription(for sourceId: UUID) -> String {
+        CredentialField.allCases.map { field in
+            let found = Backend.allCases.filter { backend in
+                ((try? read(field, sourceId: sourceId, backend: backend)) ?? nil) != nil
+            }
+            return "\(field.rawValue)=\(found.isEmpty ? "absent" : found.map(\.name).joined(separator: "+"))"
+        }.joined(separator: " ")
+    }
+
+    // MARK: - Internals
+
+    private func account(_ field: CredentialField, _ sourceId: UUID) -> String {
+        "\(sourceId.uuidString).\(field.rawValue)"
+    }
+
+    private func baseQuery(
+        _ field: CredentialField,
+        _ sourceId: UUID,
+        synchronizable: Any,
+        backend: Backend
+    ) -> [CFString: Any] {
+        [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: account(field, sourceId),
+            kSecAttrSynchronizable: synchronizable,
+            kSecUseDataProtectionKeychain: backend.queryValue,
+        ]
+    }
+
+    /// Reads from one specific store. A store that is unusable throws, and the
+    /// caller's read loop moves on to the other one.
+    private func read(_ field: CredentialField, sourceId: UUID, backend: Backend) throws -> String? {
+        var query = baseQuery(field, sourceId, synchronizable: kSecAttrSynchronizableAny, backend: backend)
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        query[kSecReturnData] = true
+
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
 
         switch status {
         case errSecSuccess:
@@ -63,103 +213,45 @@ struct KeychainCredentialStore: CredentialStoring {
         }
     }
 
-    func setSecret(_ secret: String, for field: CredentialField, sourceId: UUID) throws {
-        try write(secret, for: field, sourceId: sourceId, mode: CredentialSyncPreference.mode)
-    }
-
-    func deleteSecret(for field: CredentialField, sourceId: UUID) throws {
-        try delete(field, sourceId: sourceId, synchronizable: false)
-        try delete(field, sourceId: sourceId, synchronizable: true)
-    }
-
-    func deleteAll(for sourceId: UUID) throws {
-        for field in CredentialField.allCases {
-            try deleteSecret(for: field, sourceId: sourceId)
-        }
-    }
-
-    func deleteAllSecrets() throws {
-        for synchronizable in [false, true] {
-            let status = try run { useDataProtection in
-                let query: [CFString: Any] = [
-                    kSecClass: kSecClassGenericPassword,
-                    kSecAttrService: service,
-                    kSecAttrSynchronizable: synchronizable,
-                    kSecUseDataProtectionKeychain: useDataProtection,
-                ]
-                return SecItemDelete(query as CFDictionary)
-            }
-            guard status == errSecSuccess || status == errSecItemNotFound else {
-                throw CredentialStoreError.keychain(status: status)
-            }
-        }
-    }
-
-    func migrateSecrets(for sourceId: UUID, to mode: CredentialSyncMode) throws {
-        for field in CredentialField.allCases {
-            // Reads accept either class, so this also picks up the copy written
-            // before the toggle was flipped.
-            guard let existing = try secret(for: field, sourceId: sourceId) else { continue }
-            try write(existing, for: field, sourceId: sourceId, mode: mode)
-        }
-    }
-
-    // MARK: - Internals
-
-    /// Runs a keychain operation, retrying once against the legacy keychain when
-    /// macOS reports that the data-protection entitlement is missing.
+    /// Adds or updates the item in the preferred store, learning the -34018
+    /// fallback if the modern store is unavailable, then **verifies it is readable**
+    /// before removing any copy in the other store.
     ///
-    /// The data-protection keychain is preferred because it is what makes
-    /// `kSecAttrAccessible` meaningful on macOS (the header: *"Set to
-    /// kCFBooleanTrue to use kSecAttrAccessGroup and/or kSecAttrAccessible on macOS
-    /// without requiring the item to be marked synchronizable"*). Ad-hoc and
-    /// unsigned builds — including the unit-test host — cannot use it and get
-    /// `errSecMissingEntitlement` (-34018).
-    ///
-    /// Deliberately *not* probed up front: a probe reads an item that does not
-    /// exist, gets `errSecItemNotFound`, and never reports the missing entitlement,
-    /// so it concludes the wrong thing. This way the answer comes from a real
-    /// operation, and the fallback is remembered after the first one.
-    private func run(_ operation: (_ useDataProtection: Bool) throws -> OSStatus) throws -> OSStatus {
-        let preferred = Backend.shared.useDataProtectionKeychain
-        let status = try operation(preferred)
-
-        guard status == errSecMissingEntitlement, preferred else { return status }
-
-        Backend.shared.fallBackToLegacyKeychain(logger: logger)
-        return try operation(false)
-    }
-
-    private func account(_ field: CredentialField, _ sourceId: UUID) -> String {
-        "\(sourceId.uuidString).\(field.rawValue)"
-    }
-
-    private func baseQuery(
-        _ field: CredentialField,
-        _ sourceId: UUID,
-        synchronizable: Any,
-        useDataProtection: Bool
-    ) -> [CFString: Any] {
-        [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account(field, sourceId),
-            kSecAttrSynchronizable: synchronizable,
-            kSecUseDataProtectionKeychain: useDataProtection,
-        ]
-    }
-
-    /// Adds or updates the item in `mode`, then removes any copy left in the other
-    /// class.
-    ///
-    /// The order matters: the new value is committed *before* anything is removed,
-    /// so a failure can only leave a stale duplicate — which reads accept, because
-    /// they ask for both classes — never a lost credential.
+    /// The verification is the important part: without it, a write that reported
+    /// success but did not persist would take the caller's fallback copy with it.
     private func write(_ secret: String, for field: CredentialField, sourceId: UUID, mode: CredentialSyncMode) throws {
+        let backend = try addOrUpdate(secret, for: field, sourceId: sourceId, mode: mode)
+
+        guard try read(field, sourceId: sourceId, backend: backend) == secret else {
+            logger.dlog("Wrote \(field.rawValue) to the \(backend.name) keychain but could not read it back", category: "credentials", level: .error)
+            throw CredentialStoreError.verificationFailed
+        }
+
+        // Only the modern store really separates the two classes; on the legacy one
+        // this delete would match, and remove, the item just written.
+        guard backend == .dataProtection else { return }
+
+        do {
+            try delete(field, sourceId: sourceId, backend: backend, synchronizable: !mode.isSynchronizable)
+
+            // The tidy-up must not have taken our item with it. If it did, put it
+            // back rather than leaving the user without a credential.
+            if try read(field, sourceId: sourceId, backend: backend) != secret {
+                logger.dlog("Tidying the other class removed the live \(field.rawValue); re-adding it", category: "credentials", level: .error)
+                _ = try addOrUpdate(secret, for: field, sourceId: sourceId, mode: mode)
+            }
+        } catch {
+            logger.dlog("Could not tidy the other class for \(field.rawValue): \(error)", category: "credentials", level: .error)
+        }
+    }
+
+    /// Add-or-update with no cleanup, returning the store it succeeded on.
+    @discardableResult
+    private func addOrUpdate(_ secret: String, for field: CredentialField, sourceId: UUID, mode: CredentialSyncMode) throws -> Backend {
         let data = Data(secret.utf8)
 
-        let status = try run { useDataProtection in
-            let updateQuery = baseQuery(field, sourceId, synchronizable: mode.isSynchronizable, useDataProtection: useDataProtection)
+        func attempt(_ backend: Backend) -> OSStatus {
+            let updateQuery = baseQuery(field, sourceId, synchronizable: mode.isSynchronizable, backend: backend)
             let attributes: [CFString: Any] = [
                 kSecValueData: data,
                 kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock,
@@ -174,34 +266,36 @@ struct KeychainCredentialStore: CredentialStoring {
             return SecItemAdd(addQuery as CFDictionary, nil)
         }
 
+        let preferred = preferredBackend
+        var status = attempt(preferred)
+        var used = preferred
+
+        if status == errSecMissingEntitlement, preferred == .dataProtection {
+            BackendState.shared.fallBackToLegacyKeychain(logger: logger)
+            used = .legacy
+            status = attempt(.legacy)
+        }
+
         guard status == errSecSuccess else {
             throw CredentialStoreError.keychain(status: status)
         }
-
-        // Remove any copy left in the other class — but only where the two classes
-        // are actually distinct.
-        //
-        // The legacy keychain has a single item space and ignores the synchronizable
-        // attribute when matching: a delete carrying `kSecAttrSynchronizable: true`
-        // matches (and deletes) an item that was added as non-synchronizable. Doing
-        // this cleanup there would delete the item that was just written, which made
-        // every save silently vanish. Verified against the real keychain — see
-        // `KeychainStoreIntegrationTests.testRoundTripAndUpdate`.
-        guard Backend.shared.useDataProtectionKeychain else { return }
-
-        // Best-effort: a failure here leaves a duplicate rather than breaking the
-        // credential, so it is logged, not thrown.
-        do {
-            try delete(field, sourceId: sourceId, synchronizable: !mode.isSynchronizable)
-        } catch {
-            logger.dlog("Could not remove the stale \(field.rawValue) entry: \(error)", category: "credentials", level: .error)
-        }
+        return used
     }
 
-    private func delete(_ field: CredentialField, sourceId: UUID, synchronizable: Bool) throws {
-        let status = try run { useDataProtection in
-            let query = baseQuery(field, sourceId, synchronizable: synchronizable, useDataProtection: useDataProtection)
-            return SecItemDelete(query as CFDictionary)
+    /// The stores worth touching: the modern one is skipped once we know this build
+    /// cannot use it, so a delete does not fail on an entitlement it will never have.
+    private var usableBackends: [Backend] {
+        Backend.allCases.filter { $0 == .legacy || BackendState.shared.dataProtectionUsable }
+    }
+
+    private func delete(_ field: CredentialField, sourceId: UUID, backend: Backend, synchronizable: Bool) throws {
+        let query = baseQuery(field, sourceId, synchronizable: synchronizable, backend: backend)
+        let status = SecItemDelete(query as CFDictionary)
+
+        // An unusable modern store holds nothing; that is not a failure.
+        if status == errSecMissingEntitlement, backend == .dataProtection {
+            BackendState.shared.fallBackToLegacyKeychain(logger: logger)
+            return
         }
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw CredentialStoreError.keychain(status: status)
@@ -209,24 +303,24 @@ struct KeychainCredentialStore: CredentialStoring {
     }
 }
 
-/// Remembers which keychain this process should talk to, so the -34018 fallback is
-/// learned once rather than re-tried on every operation.
-private final class Backend: @unchecked Sendable {
-    static let shared = Backend()
+/// Remembers whether this process can use the data-protection keychain, so the
+/// -34018 fallback is learned once rather than re-tried on every operation.
+private final class BackendState: @unchecked Sendable {
+    static let shared = BackendState()
 
     private let lock = NSLock()
-    private var dataProtectionUsable = true
+    private var usable = true
 
-    var useDataProtectionKeychain: Bool {
+    var dataProtectionUsable: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return dataProtectionUsable
+        return usable
     }
 
     func fallBackToLegacyKeychain(logger: Logger) {
         lock.lock()
-        let wasUsable = dataProtectionUsable
-        dataProtectionUsable = false
+        let wasUsable = usable
+        usable = false
         lock.unlock()
 
         guard wasUsable else { return }

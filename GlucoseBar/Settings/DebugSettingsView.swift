@@ -95,6 +95,26 @@ struct DebugSettingsView: View {
                     .padding(.top, 8)
                     .fixedSize(horizontal: false, vertical: true)
 
+                Text("Credential Storage")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(s.credentialPresenceDescription)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Presence only — which keychain holds each credential, never the values. Use this to tell \"stored somewhere this build does not look\" apart from \"not stored at all\".")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
                 Text("VCR Proxy")
                     .font(.headline)
                     .frame(maxWidth: .infinity, alignment: .leading)

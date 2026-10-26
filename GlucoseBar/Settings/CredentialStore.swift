@@ -49,6 +49,9 @@ enum CredentialSyncMode: Sendable {
 enum CredentialStoreError: Error, Equatable {
     /// The keychain returned an unexpected `OSStatus`.
     case keychain(status: Int32)
+    /// The write was accepted but the value could not be read back, so it must not
+    /// be treated as stored.
+    case verificationFailed
     /// The in-memory store, simulating a failed write.
     case unavailable
 }
@@ -72,6 +75,11 @@ protocol CredentialStoring: Sendable {
     /// Re-stores each of a source's secrets in `mode`, leaving exactly one copy in
     /// one item space. Used when the user flips the iCloud Keychain toggle.
     func migrateSecrets(for sourceId: UUID, to mode: CredentialSyncMode) throws
+
+    /// Presence only — which store holds each field, never a value. Lets the debug
+    /// screen tell "stored somewhere this build does not look" apart from "not
+    /// stored at all".
+    func presenceDescription(for sourceId: UUID) -> String
 }
 
 /// In-memory implementation for tests and previews.
@@ -84,6 +92,16 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
     /// tested. Writes are the only thing that can fail.
     var failsWrites = false
 
+    /// When true, reads throw — the "keychain is locked" case.
+    var failsReads = false
+
+    /// When true, a successful write is not readable back, which is the case that
+    /// lost a credential: the write reported success, so the caller deleted its
+    /// fallback copy, and the value was not actually there afterwards.
+    var hidesWritesFromReads = false
+
+    private var writtenFields: Set<String> = []
+
     /// The mode the last write went through, so a caller can assert that flipping
     /// the toggle re-stores credentials.
     private(set) var lastWriteMode: CredentialSyncMode?
@@ -95,6 +113,8 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
     func secret(for field: CredentialField, sourceId: UUID) throws -> String? {
         lock.lock()
         defer { lock.unlock() }
+        if failsReads { throw CredentialStoreError.unavailable }
+        if hidesWritesFromReads, writtenFields.contains(key(field, sourceId)) { return nil }
         return storage[key(field, sourceId)]
     }
 
@@ -107,6 +127,7 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
         defer { lock.unlock() }
         if failsWrites { throw CredentialStoreError.unavailable }
         storage[key(field, sourceId)] = secret
+        writtenFields.insert(key(field, sourceId))
         lastWriteMode = mode
     }
 
@@ -141,6 +162,15 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
             guard let field = CredentialField.allCases.first(where: { key($0, sourceId) == storedKey }) else { continue }
             try setSecret(value, for: field, sourceId: sourceId, mode: mode)
         }
+    }
+
+    func presenceDescription(for sourceId: UUID) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return CredentialField.allCases.map { field in
+            let present = storage[key(field, sourceId)] != nil
+            return "\(field.rawValue)=\(present ? "in-memory" : "absent")"
+        }.joined(separator: " ")
     }
 }
 

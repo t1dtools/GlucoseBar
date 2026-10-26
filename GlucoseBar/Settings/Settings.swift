@@ -106,6 +106,10 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
     /// Set when a credential could not be written to the keychain, so the settings
     /// UI can say so instead of silently dropping what the user typed.
     @Published var credentialSaveError: String?
+
+    /// Fields whose last keychain read failed. A failed read leaves the in-memory
+    /// value empty, and empty must never be allowed to delete a stored credential.
+    private var credentialFieldsWithFailedReads: Set<CredentialField> = []
     @Published var debugMode: Bool = false
 
     /// Debug-only VCR proxy base (empty = production URLs). Stored under a
@@ -175,6 +179,10 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
                 return stored
             }
         } catch {
+            // A failed read is not the same as "no credential": remember it, because
+            // a later save would otherwise see an empty field and delete the stored
+            // copy.
+            credentialFieldsWithFailedReads.insert(field)
             logger.dlog("Could not read \(field.label) from the keychain: \(error)", category: "settingsstore", level: .error)
         }
 
@@ -183,21 +191,45 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
 
         do {
             try credentials.setSecret(legacy, for: field, sourceId: sourceId)
+
+            // Only drop the plaintext copy once the value is provably readable back.
+            // Deleting it after a write that reported success but did not persist is
+            // how a credential was lost once; never again.
+            guard try credentials.secret(for: field, sourceId: sourceId) == legacy else {
+                credentialFieldsWithFailedReads.insert(field)
+                logger.dlog("Keychain read-back of \(field.label) did not match; keeping the stored copy", category: "settingsstore", level: .error)
+                return legacy
+            }
+
             defaults.removeObject(forKey: legacyKey)
             logger.dlog("Migrated \(field.label) into the keychain", category: "settingsstore", level: .default)
         } catch {
             // Keep the plaintext value — it still works, and the migration is retried
             // on the next launch.
+            credentialFieldsWithFailedReads.insert(field)
             logger.dlog("Could not migrate \(field.label) into the keychain: \(error)", category: "settingsstore", level: .error)
         }
 
         return legacy
     }
 
+    /// Debug-only: which store holds each credential. Presence only, never values.
+    var credentialPresenceDescription: String {
+        credentials.presenceDescription(for: sourceId)
+    }
+
     /// Writes a credential to the keychain and clears any plaintext copy left by an
     /// older release. Never clears `credentialSaveError`: one field failing must not
     /// be masked by the next one succeeding.
     private func saveCredential(_ field: CredentialField, _ value: String) {
+        if value.isEmpty, credentialFieldsWithFailedReads.contains(field) {
+            // The field is empty because reading it failed, not because the user
+            // cleared it. Deleting here would destroy the stored credential.
+            credentialSaveError = String(localized: "GlucoseBar could not read your stored credentials, so it has kept them. Check that your login keychain is unlocked, then try again.", comment: "Shown when the stored credentials could not be read and a save was refused to avoid deleting them")
+            logger.dlog("Refusing to delete \(field.label): its last read failed, so an empty value means nothing", category: "settingsstore", level: .error)
+            return
+        }
+
         do {
             if value.isEmpty {
                 try credentials.deleteSecret(for: field, sourceId: sourceId)
@@ -205,6 +237,7 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
                 try credentials.setSecret(value, for: field, sourceId: sourceId)
             }
             defaults.removeObject(forKey: key(field.rawValue))
+            credentialFieldsWithFailedReads.remove(field)
         } catch {
             credentialSaveError = String(localized: "GlucoseBar could not save your credentials to the Keychain. Check that your login keychain is unlocked, then try again.", comment: "Shown when writing a provider credential to the Keychain fails")
             logger.dlog("Could not save \(field.label) to the keychain: \(error)", category: "settingsstore", level: .error)
