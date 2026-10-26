@@ -57,9 +57,9 @@ final class CredentialMigrationTests: XCTestCase {
 
         XCTAssertEqual(store.nsSecret, "token-abc123")
         XCTAssertEqual(try credentials.secret(for: .nightscoutToken, sourceId: id), "token-abc123")
-        XCTAssertNil(
-            defaults.string(forKey: legacyKey(id, .nightscoutToken)),
-            "the plaintext copy must be removed once the keychain write succeeded"
+        XCTAssertEqual(
+            defaults.string(forKey: legacyKey(id, .nightscoutToken)), "token-abc123",
+            "the plaintext fallback is deliberately kept, so a keychain failure cannot lose the credential"
         )
     }
 
@@ -80,7 +80,8 @@ final class CredentialMigrationTests: XCTestCase {
         XCTAssertEqual(store.tandemPassword, "tandem")
 
         for field in CredentialField.allCases {
-            XCTAssertNil(defaults.string(forKey: legacyKey(id, field)), "\(field.rawValue) was left in plaintext")
+            XCTAssertNotNil(try credentials.secret(for: field, sourceId: id), "\(field.rawValue) should be in the keychain")
+            XCTAssertNotNil(defaults.string(forKey: legacyKey(id, field)), "\(field.rawValue) should keep its plaintext fallback")
         }
     }
 
@@ -118,7 +119,7 @@ final class CredentialMigrationTests: XCTestCase {
 
     // MARK: - Saving
 
-    func testSavingWritesNoCredentialToUserDefaults() throws {
+    func testSavingKeepsBothCopiesInSync() throws {
         let id = UUID()
         let store = makeStore(id)
         store.nsSecret = "ns"
@@ -128,19 +129,19 @@ final class CredentialMigrationTests: XCTestCase {
 
         store.saveInternal()
 
-        for field in CredentialField.allCases {
-            XCTAssertNil(
-                defaults.string(forKey: legacyKey(id, field)),
-                "\(field.rawValue) reached the plaintext store — this is the whole point of the change"
-            )
+        // The keychain is the primary store; the plaintext copy is the fallback that
+        // makes a keychain failure non-destructive. Both must hold the same value.
+        let expected: [CredentialField: String] = [
+            .nightscoutToken: "ns", .dexcomPassword: "dx",
+            .librePassword: "libre", .tandemPassword: "tandem",
+        ]
+        for (field, value) in expected {
+            XCTAssertEqual(try credentials.secret(for: field, sourceId: id), value, "keychain copy for \(field.rawValue)")
+            XCTAssertEqual(defaults.string(forKey: legacyKey(id, field)), value, "fallback copy for \(field.rawValue)")
         }
-        XCTAssertEqual(try credentials.secret(for: .nightscoutToken, sourceId: id), "ns")
-        XCTAssertEqual(try credentials.secret(for: .dexcomPassword, sourceId: id), "dx")
-        XCTAssertEqual(try credentials.secret(for: .librePassword, sourceId: id), "libre")
-        XCTAssertEqual(try credentials.secret(for: .tandemPassword, sourceId: id), "tandem")
     }
 
-    func testSaveDoesNotRecreateAPlaintextCopy() throws {
+    func testSaveKeepsTheFallbackUpToDate() throws {
         let id = UUID()
         seedLegacy([.dexcomPassword: "migrated"], for: id)
 
@@ -148,8 +149,25 @@ final class CredentialMigrationTests: XCTestCase {
         store.dxPassword = "updated"
         store.saveInternal()
 
-        XCTAssertNil(defaults.string(forKey: legacyKey(id, .dexcomPassword)))
         XCTAssertEqual(try credentials.secret(for: .dexcomPassword, sourceId: id), "updated")
+        XCTAssertEqual(
+            defaults.string(forKey: legacyKey(id, .dexcomPassword)), "updated",
+            "a stale fallback would resurrect an old password if the keychain failed"
+        )
+    }
+
+    /// The degradation path: a keychain that cannot be read must serve the same
+    /// credential from the fallback, not nothing.
+    func testKeychainFailureFallsBackToThePlaintextCopy() throws {
+        let id = UUID()
+        let store = makeStore(id)
+        store.nsSecret = "token"
+        store.saveInternal()
+
+        credentials.failsReads = true
+        let reloaded = makeStore(id)
+
+        XCTAssertEqual(reloaded.nsSecret, "token", "a keychain failure must degrade to the fallback, not to no credential")
     }
 
     func testFailedSaveSurfacesAnErrorAndKeepsTheOldValue() throws {
@@ -275,14 +293,18 @@ final class CredentialMigrationTests: XCTestCase {
         let store = makeStore(id)
         store.nsSecret = "token"
         store.saveInternal()
-        XCTAssertEqual(try credentials.secret(for: .nightscoutToken, sourceId: id), "token")
 
-        // Next launch: the keychain cannot be read, so the field loads empty.
+        // Next launch: the keychain cannot be read *and* there is no plaintext
+        // fallback to serve (the state an install migrated by the build that
+        // deleted the fallback would be in), so the field loads empty.
         credentials.failsReads = true
+        defaults.removeObject(forKey: legacyKey(id, .nightscoutToken))
         let reloaded = makeStore(id)
         XCTAssertEqual(reloaded.nsSecret, "")
 
-        // Something saves (a settings change, say) with that empty value.
+        // Something saves with that empty value — a settings change, say. It must not
+        // delete the keychain copy, because the emptiness came from a failed read
+        // rather than from the user clearing the field.
         credentials.failsReads = false
         reloaded.saveInternal()
 

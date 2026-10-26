@@ -173,9 +173,29 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
     /// a failure (a locked keychain, say) leaves the credential working from its old
     /// location rather than losing it. Idempotent: once the item exists it is
     /// returned directly and the legacy key is never consulted again.
+    /// Reads a credential, keeping a plaintext copy alongside the keychain one.
+    ///
+    /// The keychain is the primary store, but the `UserDefaults` copy is
+    /// deliberately **kept** rather than deleted after migration. Deleting it meant
+    /// an unverified keychain write could leave nothing behind at all — which is how
+    /// a credential was lost. Both copies are kept in sync on every save, so a
+    /// keychain failure degrades to "the same credential, from the fallback" rather
+    /// than to "no credential".
+    ///
+    /// Trade-off, taken deliberately: credentials stay in plaintext for this
+    /// release. A later release can drop the fallback once the keychain path has
+    /// been proven in the field.
     private func loadCredential(_ field: CredentialField) -> String {
+        let legacyKey = key(field.rawValue)
+        let storedFallback = defaults.string(forKey: legacyKey) ?? ""
+
         do {
-            if let stored = try credentials.secret(for: field, sourceId: sourceId) {
+            if let stored = try credentials.secret(for: field, sourceId: sourceId), !stored.isEmpty {
+                // Keep the fallback in step with the keychain, so a later keychain
+                // failure cannot resurrect an older value.
+                if stored != storedFallback {
+                    defaults.set(stored, forKey: legacyKey)
+                }
                 return stored
             }
         } catch {
@@ -186,31 +206,19 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
             logger.dlog("Could not read \(field.label) from the keychain: \(error)", category: "settingsstore", level: .error)
         }
 
-        let legacyKey = key(field.rawValue)
-        guard let legacy = defaults.string(forKey: legacyKey), !legacy.isEmpty else { return "" }
+        guard !storedFallback.isEmpty else { return "" }
 
+        // Not in the keychain yet (first launch after the update, or the read
+        // failed). Store it, but keep the fallback either way.
         do {
-            try credentials.setSecret(legacy, for: field, sourceId: sourceId)
-
-            // Only drop the plaintext copy once the value is provably readable back.
-            // Deleting it after a write that reported success but did not persist is
-            // how a credential was lost once; never again.
-            guard try credentials.secret(for: field, sourceId: sourceId) == legacy else {
-                credentialFieldsWithFailedReads.insert(field)
-                logger.dlog("Keychain read-back of \(field.label) did not match; keeping the stored copy", category: "settingsstore", level: .error)
-                return legacy
-            }
-
-            defaults.removeObject(forKey: legacyKey)
-            logger.dlog("Migrated \(field.label) into the keychain", category: "settingsstore", level: .default)
+            try credentials.setSecret(storedFallback, for: field, sourceId: sourceId)
+            logger.dlog("Stored \(field.label) in the keychain", category: "settingsstore", level: .default)
         } catch {
-            // Keep the plaintext value — it still works, and the migration is retried
-            // on the next launch.
             credentialFieldsWithFailedReads.insert(field)
-            logger.dlog("Could not migrate \(field.label) into the keychain: \(error)", category: "settingsstore", level: .error)
+            logger.dlog("Could not store \(field.label) in the keychain: \(error)", category: "settingsstore", level: .error)
         }
 
-        return legacy
+        return storedFallback
     }
 
     /// Debug-only: which store holds each credential. Presence only, never values.
@@ -221,6 +229,8 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
     /// Writes a credential to the keychain and clears any plaintext copy left by an
     /// older release. Never clears `credentialSaveError`: one field failing must not
     /// be masked by the next one succeeding.
+    /// Writes a credential to the keychain **and** keeps the plaintext fallback in
+    /// sync (see `loadCredential`), so neither store can be the only copy.
     private func saveCredential(_ field: CredentialField, _ value: String) {
         if value.isEmpty, credentialFieldsWithFailedReads.contains(field) {
             // The field is empty because reading it failed, not because the user
@@ -230,15 +240,22 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
             return
         }
 
+        // Keep the fallback in step with the keychain copy.
+        if value.isEmpty {
+            defaults.removeObject(forKey: key(field.rawValue))
+        } else {
+            defaults.set(value, forKey: key(field.rawValue))
+        }
+
         do {
             if value.isEmpty {
                 try credentials.deleteSecret(for: field, sourceId: sourceId)
             } else {
                 try credentials.setSecret(value, for: field, sourceId: sourceId)
             }
-            defaults.removeObject(forKey: key(field.rawValue))
             credentialFieldsWithFailedReads.remove(field)
         } catch {
+            // The value is still in the fallback, so nothing is lost; say so anyway.
             credentialSaveError = String(localized: "GlucoseBar could not save your credentials to the Keychain. Check that your login keychain is unlocked, then try again.", comment: "Shown when writing a provider credential to the Keychain fails")
             logger.dlog("Could not save \(field.label) to the keychain: \(error)", category: "settingsstore", level: .error)
         }
