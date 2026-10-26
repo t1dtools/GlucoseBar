@@ -86,7 +86,7 @@ struct MainAppView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
-                        Image(systemName: isCredentials ? "key.slash" : "gearshape.badge.exclamationmark")
+                        Image(systemName: isCredentials ? "key.slash" : "exclamationmark.triangle")
                             .resizable()
                             .frame(width: 40, height: 40)
                             .foregroundColor(.orange)

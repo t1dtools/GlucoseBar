@@ -45,7 +45,7 @@ struct SourceMenuBarLabel: View {
                 } else if g.provider.issueKind == .configuration {
                     Label(
                         title: { Text("Set up") },
-                        icon: { Image(systemName: "gearshape.badge.exclamationmark") }
+                        icon: { Image(systemName: "exclamationmark.triangle") }
                     ).labelStyle(.titleAndIcon)
                 } else if g.provider.providerIssue == DexcomShare.noDataIssue {
                     Label(

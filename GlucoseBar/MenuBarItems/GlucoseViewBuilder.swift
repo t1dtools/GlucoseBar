@@ -132,7 +132,11 @@ struct MenuBarView: View {
                 if let cachedZenImage = cachedZenImage {
                     Image(cachedZenImage, scale: 2, label: Text(""))
                 } else {
-                    Image(systemName: "questionmark.circle.dashed")
+                    // `questionmark.circle` rather than `questionmark.circle.dashed`:
+                    // the dashed variant is macOS 15+, and this is the placeholder
+                    // shown while the menu bar image is generated, so it has to render
+                    // on the oldest supported macOS (14).
+                    Image(systemName: "questionmark.circle")
                         .onAppear {
                             Task {
                                 await MainActor.run {
@@ -169,7 +173,7 @@ struct MenuBarView: View {
                 if let cachedMenuImage = cachedMenuImage {
                     Image(cachedMenuImage, scale: 2, label: Text(""))
                 } else {
-                    Image(systemName: "questionmark.circle.dashed")
+                    Image(systemName: "questionmark.circle")
                         .onAppear {
                             loadMenuBarItems()
                             Task {

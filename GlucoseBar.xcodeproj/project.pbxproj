@@ -10,6 +10,21 @@
 		18E4CD34883445058444523A0B9C62D9 /* CarbsOnBoardChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FFFE5B8105447ABAF90DDABC042A54F /* CarbsOnBoardChart.swift */; };
 		1C9D32E50F0A4B5188710489 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FD07E1B22AA4C509A1D6887 /* UpdateChecker.swift */; };
 		830C4D062B0166F8000A0E87 /* DexcomShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 830C4D052B0166F8000A0E87 /* DexcomShare.swift */; };
+		8317A0022F0000010000A003 /* ProviderURL.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A0012F0000010000A002 /* ProviderURL.swift */; };
+		8317A0042F0000010000A005 /* SettingsIdentifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A0032F0000010000A004 /* SettingsIdentifier.swift */; };
+		8317A0062F0000010000A007 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8317A0052F0000010000A006 /* PrivacyInfo.xcprivacy */; };
+		8317A0082F0000010000A009 /* LogRedactor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A0072F0000010000A008 /* LogRedactor.swift */; };
+		8317A00B2F0000010000A00C /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A00A2F0000010000A00B /* CredentialStore.swift */; };
+		8317A00D2F0000010000A00E /* KeychainCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A00C2F0000010000A00D /* KeychainCredentialStore.swift */; };
+		8317C0202F0000010000C020 /* ProviderURLTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0102F0000010000C010 /* ProviderURLTests.swift */; };
+		8317C0212F0000010000C021 /* SettingsIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0112F0000010000C011 /* SettingsIdentityTests.swift */; };
+		8317C0222F0000010000C022 /* SettingsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0122F0000010000C012 /* SettingsStoreTests.swift */; };
+		8317C0232F0000010000C023 /* SourceMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0132F0000010000C013 /* SourceMigrationTests.swift */; };
+		8317C0242F0000010000C024 /* ProviderParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0142F0000010000C014 /* ProviderParsingTests.swift */; };
+		8317C0252F0000010000C025 /* LogRedactorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0152F0000010000C015 /* LogRedactorTests.swift */; };
+		8317C0262F0000010000C026 /* CredentialMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0162F0000010000C016 /* CredentialMigrationTests.swift */; };
+		8317C0272F0000010000C027 /* KeychainStoreIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0172F0000010000C017 /* KeychainStoreIntegrationTests.swift */; };
+		8317C0282F0000010000C028 /* SymbolNameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0182F0000010000C018 /* SymbolNameTests.swift */; };
 		831CC8332DE269C800E04180 /* GlucoseSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 831CC8322DE269C500E04180 /* GlucoseSource.swift */; };
 		8330335D2FD6099E00C7ACF9 /* MenuBarExtraAccess in Frameworks */ = {isa = PBXBuildFile; productRef = 8330335C2FD6099E00C7ACF9 /* MenuBarExtraAccess */; };
 		834156CC2EDCD41F004D9260 /* KeepAliveManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 834156CB2EDCD41A004D9260 /* KeepAliveManager.swift */; };
@@ -38,8 +53,6 @@
 		83BB00032B00000300000000 /* BasalRateSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83BB00042B00000400000000 /* BasalRateSettingsView.swift */; };
 		83CA4BBA2DE26ED3003E5A24 /* DeviceStatusResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83CA4BB92DE26ECA003E5A24 /* DeviceStatusResponse.swift */; };
 		83CC00022F0000010000CC00 /* CodableColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83CC00012F0000010000CC00 /* CodableColor.swift */; };
-		8317A0022F0000010000A003 /* ProviderURL.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A0012F0000010000A002 /* ProviderURL.swift */; };
-		8317A0082F0000010000A009 /* LogRedactor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A0072F0000010000A008 /* LogRedactor.swift */; };
 		83CC00042F0000010000CC00 /* SourceConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83CC00032F0000010000CC00 /* SourceConfiguration.swift */; };
 		83CC00062F0000010000CC00 /* SourceState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83CC00052F0000010000CC00 /* SourceState.swift */; };
 		83CC00082F0000010000CC00 /* SourceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83CC00072F0000010000CC00 /* SourceManager.swift */; };
@@ -80,10 +93,6 @@
 		83E198172DEF269F00B0F995 /* AidSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E198162DEF269F00B0F995 /* AidSettingsView.swift */; };
 		83E323812AC21DDD00CB5206 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E323802AC21DDD00CB5206 /* Settings.swift */; };
 		83E3C8112DFF300300B0F996 /* PreferencesController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E3C8102DFF300000B0F996 /* PreferencesController.swift */; };
-		8317A0042F0000010000A005 /* SettingsIdentifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A0032F0000010000A004 /* SettingsIdentifier.swift */; };
-		8317A00B2F0000010000A00C /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A00A2F0000010000A00B /* CredentialStore.swift */; };
-		8317A00D2F0000010000A00E /* KeychainCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317A00C2F0000010000A00D /* KeychainCredentialStore.swift */; };
-		8317A0062F0000010000A007 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8317A0052F0000010000A006 /* PrivacyInfo.xcprivacy */; };
 		83F2FC602FDFEE13000B7ACD /* GlucoseThresholdsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83F2FC5F2FDFEE0C000B7ACD /* GlucoseThresholdsView.swift */; };
 		83F850282E429F2A00F8699F /* GlucoseDeltaSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83F850272E429F2400F8699F /* GlucoseDeltaSettingsView.swift */; };
 		83F8502A2E42A02400F8699F /* GlucoseTrendSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83F850292E42A01F00F8699F /* GlucoseTrendSettingsView.swift */; };
@@ -95,14 +104,6 @@
 		AA000001DEBUGLOGGER00001A /* DebugLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000001DEBUGLOGGER00001B /* DebugLogger.swift */; };
 		AA000002DEBUGSETTINGS001A /* DebugSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002DEBUGSETTINGS001B /* DebugSettingsView.swift */; };
 		F980A384747E421CBF8C88147BC961E2 /* ActiveInsulinChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BB04858EDB645A1B421F8A5C9A07830 /* ActiveInsulinChart.swift */; };
-		8317C0202F0000010000C020 /* ProviderURLTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0102F0000010000C010 /* ProviderURLTests.swift */; };
-		8317C0212F0000010000C021 /* SettingsIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0112F0000010000C011 /* SettingsIdentityTests.swift */; };
-		8317C0222F0000010000C022 /* SettingsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0122F0000010000C012 /* SettingsStoreTests.swift */; };
-		8317C0232F0000010000C023 /* SourceMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0132F0000010000C013 /* SourceMigrationTests.swift */; };
-		8317C0242F0000010000C024 /* ProviderParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0142F0000010000C014 /* ProviderParsingTests.swift */; };
-		8317C0252F0000010000C025 /* LogRedactorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0152F0000010000C015 /* LogRedactorTests.swift */; };
-		8317C0262F0000010000C026 /* CredentialMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0162F0000010000C016 /* CredentialMigrationTests.swift */; };
-		8317C0272F0000010000C027 /* KeychainStoreIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317C0172F0000010000C017 /* KeychainStoreIntegrationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -119,6 +120,22 @@
 		0FD07E1B22AA4C509A1D6887 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		5BB04858EDB645A1B421F8A5C9A07830 /* ActiveInsulinChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveInsulinChart.swift; sourceTree = "<group>"; };
 		830C4D052B0166F8000A0E87 /* DexcomShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DexcomShare.swift; sourceTree = "<group>"; };
+		8317A0012F0000010000A002 /* ProviderURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderURL.swift; sourceTree = "<group>"; };
+		8317A0032F0000010000A004 /* SettingsIdentifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsIdentifier.swift; sourceTree = "<group>"; };
+		8317A0052F0000010000A006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xcprivacy; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		8317A0072F0000010000A008 /* LogRedactor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogRedactor.swift; sourceTree = "<group>"; };
+		8317A00A2F0000010000A00B /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
+		8317A00C2F0000010000A00D /* KeychainCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainCredentialStore.swift; sourceTree = "<group>"; };
+		8317C0022F0000010000C002 /* GlucoseBarTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GlucoseBarTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8317C0102F0000010000C010 /* ProviderURLTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderURLTests.swift; sourceTree = "<group>"; };
+		8317C0112F0000010000C011 /* SettingsIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsIdentityTests.swift; sourceTree = "<group>"; };
+		8317C0122F0000010000C012 /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
+		8317C0132F0000010000C013 /* SourceMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceMigrationTests.swift; sourceTree = "<group>"; };
+		8317C0142F0000010000C014 /* ProviderParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderParsingTests.swift; sourceTree = "<group>"; };
+		8317C0152F0000010000C015 /* LogRedactorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogRedactorTests.swift; sourceTree = "<group>"; };
+		8317C0162F0000010000C016 /* CredentialMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialMigrationTests.swift; sourceTree = "<group>"; };
+		8317C0172F0000010000C017 /* KeychainStoreIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStoreIntegrationTests.swift; sourceTree = "<group>"; };
+		8317C0182F0000010000C018 /* SymbolNameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SymbolNameTests.swift; sourceTree = "<group>"; };
 		831CC8322DE269C500E04180 /* GlucoseSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseSource.swift; sourceTree = "<group>"; };
 		834156CB2EDCD41A004D9260 /* KeepAliveManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAliveManager.swift; sourceTree = "<group>"; };
 		834621272ADDACB20024048E /* Simulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Simulator.swift; sourceTree = "<group>"; };
@@ -146,8 +163,6 @@
 		83BB00042B00000400000000 /* BasalRateSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BasalRateSettingsView.swift; sourceTree = "<group>"; };
 		83CA4BB92DE26ECA003E5A24 /* DeviceStatusResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceStatusResponse.swift; sourceTree = "<group>"; };
 		83CC00012F0000010000CC00 /* CodableColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodableColor.swift; sourceTree = "<group>"; };
-		8317A0012F0000010000A002 /* ProviderURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderURL.swift; sourceTree = "<group>"; };
-		8317A0072F0000010000A008 /* LogRedactor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogRedactor.swift; sourceTree = "<group>"; };
 		83CC00032F0000010000CC00 /* SourceConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceConfiguration.swift; sourceTree = "<group>"; };
 		83CC00052F0000010000CC00 /* SourceState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceState.swift; sourceTree = "<group>"; };
 		83CC00072F0000010000CC00 /* SourceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceManager.swift; sourceTree = "<group>"; };
@@ -189,10 +204,6 @@
 		83E198162DEF269F00B0F995 /* AidSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AidSettingsView.swift; sourceTree = "<group>"; };
 		83E323802AC21DDD00CB5206 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		83E3C8102DFF300000B0F996 /* PreferencesController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesController.swift; sourceTree = "<group>"; };
-		8317A0032F0000010000A004 /* SettingsIdentifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsIdentifier.swift; sourceTree = "<group>"; };
-		8317A00A2F0000010000A00B /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
-		8317A00C2F0000010000A00D /* KeychainCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainCredentialStore.swift; sourceTree = "<group>"; };
-		8317A0052F0000010000A006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xcprivacy; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		83F2FC5F2FDFEE0C000B7ACD /* GlucoseThresholdsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseThresholdsView.swift; sourceTree = "<group>"; };
 		83F850272E429F2400F8699F /* GlucoseDeltaSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseDeltaSettingsView.swift; sourceTree = "<group>"; };
 		83F850292E42A01F00F8699F /* GlucoseTrendSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseTrendSettingsView.swift; sourceTree = "<group>"; };
@@ -204,18 +215,16 @@
 		8FFFE5B8105447ABAF90DDABC042A54F /* CarbsOnBoardChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarbsOnBoardChart.swift; sourceTree = "<group>"; };
 		AA000001DEBUGLOGGER00001B /* DebugLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogger.swift; sourceTree = "<group>"; };
 		AA000002DEBUGSETTINGS001B /* DebugSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSettingsView.swift; sourceTree = "<group>"; };
-		8317C0022F0000010000C002 /* GlucoseBarTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GlucoseBarTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		8317C0102F0000010000C010 /* ProviderURLTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderURLTests.swift; sourceTree = "<group>"; };
-		8317C0112F0000010000C011 /* SettingsIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsIdentityTests.swift; sourceTree = "<group>"; };
-		8317C0122F0000010000C012 /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
-		8317C0132F0000010000C013 /* SourceMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceMigrationTests.swift; sourceTree = "<group>"; };
-		8317C0142F0000010000C014 /* ProviderParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderParsingTests.swift; sourceTree = "<group>"; };
-		8317C0152F0000010000C015 /* LogRedactorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogRedactorTests.swift; sourceTree = "<group>"; };
-		8317C0162F0000010000C016 /* CredentialMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialMigrationTests.swift; sourceTree = "<group>"; };
-		8317C0172F0000010000C017 /* KeychainStoreIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStoreIntegrationTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		8317C0042F0000010000C004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8363517D2ABF6A9000BDAA96 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -223,13 +232,6 @@
 				83B737A22BE9728F00B84A75 /* LaunchAtLogin in Frameworks */,
 				8330335D2FD6099E00C7ACF9 /* MenuBarExtraAccess in Frameworks */,
 				8381E1942F1C349800002B77 /* SocketIO in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		8317C0042F0000010000C004 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -242,6 +244,22 @@
 				830C4D052B0166F8000A0E87 /* DexcomShare.swift */,
 			);
 			path = DexcomShare;
+			sourceTree = "<group>";
+		};
+		8317C0092F0000010000C009 /* GlucoseBarTests */ = {
+			isa = PBXGroup;
+			children = (
+				8317C0102F0000010000C010 /* ProviderURLTests.swift */,
+				8317C0112F0000010000C011 /* SettingsIdentityTests.swift */,
+				8317C0122F0000010000C012 /* SettingsStoreTests.swift */,
+				8317C0132F0000010000C013 /* SourceMigrationTests.swift */,
+				8317C0142F0000010000C014 /* ProviderParsingTests.swift */,
+				8317C0152F0000010000C015 /* LogRedactorTests.swift */,
+				8317C0162F0000010000C016 /* CredentialMigrationTests.swift */,
+				8317C0172F0000010000C017 /* KeychainStoreIntegrationTests.swift */,
+				8317C0182F0000010000C018 /* SymbolNameTests.swift */,
+			);
+			path = GlucoseBarTests;
 			sourceTree = "<group>";
 		};
 		834621252ADDAC930024048E /* Providers */ = {
@@ -468,24 +486,27 @@
 			path = Updates;
 			sourceTree = "<group>";
 		};
-		8317C0092F0000010000C009 /* GlucoseBarTests */ = {
-			isa = PBXGroup;
-			children = (
-				8317C0102F0000010000C010 /* ProviderURLTests.swift */,
-				8317C0112F0000010000C011 /* SettingsIdentityTests.swift */,
-				8317C0122F0000010000C012 /* SettingsStoreTests.swift */,
-				8317C0132F0000010000C013 /* SourceMigrationTests.swift */,
-				8317C0142F0000010000C014 /* ProviderParsingTests.swift */,
-				8317C0152F0000010000C015 /* LogRedactorTests.swift */,
-				8317C0162F0000010000C016 /* CredentialMigrationTests.swift */,
-				8317C0172F0000010000C017 /* KeychainStoreIntegrationTests.swift */,
-			);
-			path = GlucoseBarTests;
-			sourceTree = "<group>";
-		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		8317C0012F0000010000C001 /* GlucoseBarTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8317C0062F0000010000C006 /* Build configuration list for PBXNativeTarget "GlucoseBarTests" */;
+			buildPhases = (
+				8317C0032F0000010000C003 /* Sources */,
+				8317C0042F0000010000C004 /* Frameworks */,
+				8317C0052F0000010000C005 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8317C00A2F0000010000C00A /* PBXTargetDependency */,
+			);
+			name = GlucoseBarTests;
+			productName = GlucoseBarTests;
+			productReference = 8317C0022F0000010000C002 /* GlucoseBarTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		8363517F2ABF6A9000BDAA96 /* GlucoseBar */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 8363518F2ABF6A9000BDAA96 /* Build configuration list for PBXNativeTarget "GlucoseBar" */;
@@ -508,24 +529,6 @@
 			productReference = 836351802ABF6A9000BDAA96 /* GlucoseBar.app */;
 			productType = "com.apple.product-type.application";
 		};
-		8317C0012F0000010000C001 /* GlucoseBarTests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 8317C0062F0000010000C006 /* Build configuration list for PBXNativeTarget "GlucoseBarTests" */;
-			buildPhases = (
-				8317C0032F0000010000C003 /* Sources */,
-				8317C0042F0000010000C004 /* Frameworks */,
-				8317C0052F0000010000C005 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				8317C00A2F0000010000C00A /* PBXTargetDependency */,
-			);
-			name = GlucoseBarTests;
-			productName = GlucoseBarTests;
-			productReference = 8317C0022F0000010000C002 /* GlucoseBarTests.xctest */;
-			productType = "com.apple.product-type.bundle.unit-test";
-		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -536,12 +539,12 @@
 				LastSwiftUpdateCheck = 1500;
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
-					8363517F2ABF6A9000BDAA96 = {
-						CreatedOnToolsVersion = 15.0;
-					};
 					8317C0012F0000010000C001 = {
 						CreatedOnToolsVersion = 15.0;
 						TestTargetID = 8363517F2ABF6A9000BDAA96;
+					};
+					8363517F2ABF6A9000BDAA96 = {
+						CreatedOnToolsVersion = 15.0;
 					};
 				};
 			};
@@ -573,6 +576,13 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		8317C0052F0000010000C005 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8363517E2ABF6A9000BDAA96 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -585,16 +595,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		8317C0052F0000010000C005 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		8317C0032F0000010000C003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8317C0202F0000010000C020 /* ProviderURLTests.swift in Sources */,
+				8317C0212F0000010000C021 /* SettingsIdentityTests.swift in Sources */,
+				8317C0222F0000010000C022 /* SettingsStoreTests.swift in Sources */,
+				8317C0232F0000010000C023 /* SourceMigrationTests.swift in Sources */,
+				8317C0242F0000010000C024 /* ProviderParsingTests.swift in Sources */,
+				8317C0252F0000010000C025 /* LogRedactorTests.swift in Sources */,
+				8317C0262F0000010000C026 /* CredentialMigrationTests.swift in Sources */,
+				8317C0272F0000010000C027 /* KeychainStoreIntegrationTests.swift in Sources */,
+				8317C0282F0000010000C028 /* SymbolNameTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8363517C2ABF6A9000BDAA96 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -682,21 +701,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		8317C0032F0000010000C003 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				8317C0202F0000010000C020 /* ProviderURLTests.swift in Sources */,
-				8317C0212F0000010000C021 /* SettingsIdentityTests.swift in Sources */,
-				8317C0222F0000010000C022 /* SettingsStoreTests.swift in Sources */,
-				8317C0232F0000010000C023 /* SourceMigrationTests.swift in Sources */,
-				8317C0242F0000010000C024 /* ProviderParsingTests.swift in Sources */,
-				8317C0252F0000010000C025 /* LogRedactorTests.swift in Sources */,
-				8317C0262F0000010000C026 /* CredentialMigrationTests.swift in Sources */,
-				8317C0272F0000010000C027 /* KeychainStoreIntegrationTests.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -708,6 +712,42 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		8317C0072F0000010000C007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = t1d.tools.GlucoseBarTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GlucoseBar.app/Contents/MacOS/GlucoseBar";
+			};
+			name = Debug;
+		};
+		8317C0082F0000010000C008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = t1d.tools.GlucoseBarTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GlucoseBar.app/Contents/MacOS/GlucoseBar";
+			};
+			name = Release;
+		};
 		8363518D2ABF6A9000BDAA96 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -850,7 +890,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 118;
+				CURRENT_PROJECT_VERSION = 119;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_ASSET_PATHS = "\"GlucoseBar/Preview Content\"";
@@ -890,7 +930,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 118;
+				CURRENT_PROJECT_VERSION = 119;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_ASSET_PATHS = "\"GlucoseBar/Preview Content\"";
 				ENABLE_APP_SANDBOX = YES;
@@ -919,45 +959,18 @@
 			};
 			name = Release;
 		};
-		8317C0072F0000010000C007 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = t1d.tools.GlucoseBarTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GlucoseBar.app/Contents/MacOS/GlucoseBar";
-			};
-			name = Debug;
-		};
-		8317C0082F0000010000C008 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = t1d.tools.GlucoseBarTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GlucoseBar.app/Contents/MacOS/GlucoseBar";
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		8317C0062F0000010000C006 /* Build configuration list for PBXNativeTarget "GlucoseBarTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8317C0072F0000010000C007 /* Debug */,
+				8317C0082F0000010000C008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		8363517B2ABF6A9000BDAA96 /* Build configuration list for PBXProject "GlucoseBar" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -972,15 +985,6 @@
 			buildConfigurations = (
 				836351902ABF6A9000BDAA96 /* Debug */,
 				836351912ABF6A9000BDAA96 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		8317C0062F0000010000C006 /* Build configuration list for PBXNativeTarget "GlucoseBarTests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				8317C0072F0000010000C007 /* Debug */,
-				8317C0082F0000010000C008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
