@@ -121,11 +121,6 @@ struct DebugSettingsView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-
-                        Text("Presence only, never values. A keychain name means it holds the credential; absent means neither does; unreadable(N) is a keychain error. Each source only stores the credential its own provider uses.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
