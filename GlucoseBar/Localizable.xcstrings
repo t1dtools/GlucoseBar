@@ -3713,6 +3713,8 @@
         }
       }
     },
+    "Could not read your saved credentials, so they were kept. Unlock your login keychain and try again.": {},
+    "Could not save your credentials to the Keychain. Unlock your login keychain and try again.": {},
     "Credential Storage": {},
     "Credentials": {
       "comment": "A label displayed above the section of the settings view that allows the user to configure their credentials.",
@@ -4815,7 +4817,7 @@
         }
       }
     },
-    "Empty = production URLs. When set, all providers route through this address (e.g. the glucosebar-vcr emulator) for recording or replay. Debug mode only. Saving recreates the providers so it takes effect immediately.": {},
+    "Empty = production URLs. When set, all providers route through this address (e.g. the glucosebar-vcr emulator) for recording or replay. Debug mode only.": {},
     "Enable": {
       "comment": "A button that enables debug mode.",
       "localizations": {
@@ -6157,12 +6159,6 @@
     "GlucoseBar could not move the credentials for: ": {
       "comment": "Prefix of the message shown when moving credentials between keychain classes fails, followed by source names"
     },
-    "GlucoseBar could not read your stored credentials, so it has kept them. Check that your login keychain is unlocked, then try again.": {
-      "comment": "Shown when the stored credentials could not be read and a save was refused to avoid deleting them"
-    },
-    "GlucoseBar could not save your credentials to the Keychain. Check that your login keychain is unlocked, then try again.": {
-      "comment": "Shown when writing a provider credential to the Keychain fails"
-    },
     "Hi,\nI'm GlucoseBar.": {
       "localizations": {
         "da": {
@@ -6904,65 +6900,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Insulin ombord"
-          }
-        }
-      }
-    },
-    "Invalid credentials or service unreachable": {
-      "extractionState": "stale",
-      "localizations": {
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ugyldige legitimationsoplysninger eller tjeneste utilgængelig"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid credentials or service unreachable"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Credenciales o servicio no válidos"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Identifiants incorrects ou service injoignable"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Credenziali non valide o servizio non raggiungibili"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ongeldige inloggegevens of dienst niet bereikbaar"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nieprawidłowe dane logowania lub usługa nieosiągalna"
-          }
-        },
-        "ro": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Acreditări sau servicii inaccesibile nevalide"
-          }
-        },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ogiltiga autentiseringsuppgifter eller tjänster kan inte nås"
           }
         }
       }

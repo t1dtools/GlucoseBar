@@ -240,7 +240,7 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         if value.isEmpty, credentialFieldsWithFailedReads.contains(field) {
             // The field is empty because reading it failed, not because the user
             // cleared it. Deleting here would destroy the stored credential.
-            credentialSaveError = String(localized: "GlucoseBar could not read your stored credentials, so it has kept them. Check that your login keychain is unlocked, then try again.", comment: "Shown when the stored credentials could not be read and a save was refused to avoid deleting them")
+            credentialSaveError = String(localized: "Could not read your saved credentials, so they were kept. Unlock your login keychain and try again.", comment: "Shown when the stored credentials could not be read and a save was refused to avoid deleting them")
             logger.dlog("Refusing to delete \(field.label): its last read failed, so an empty value means nothing", category: "settingsstore", level: .error)
             return
         }
@@ -261,7 +261,7 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
             credentialFieldsWithFailedReads.remove(field)
         } catch {
             // The value is still in the fallback, so nothing is lost; say so anyway.
-            credentialSaveError = String(localized: "GlucoseBar could not save your credentials to the Keychain. Check that your login keychain is unlocked, then try again.", comment: "Shown when writing a provider credential to the Keychain fails")
+            credentialSaveError = String(localized: "Could not save your credentials to the Keychain. Unlock your login keychain and try again.", comment: "Shown when writing a provider credential to the Keychain fails")
             logger.dlog("Could not save \(field.label) to the keychain: \(error)", category: "settingsstore", level: .error)
         }
     }
