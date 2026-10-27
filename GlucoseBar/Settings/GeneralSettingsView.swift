@@ -86,7 +86,7 @@ struct GeneralSettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Sync credentials with iCloud Keychain")
-                                Text("CGM credentials are kept in this Mac's Keychain. Turning this on also stores them in iCloud Keychain, so they come back if you set up a new Mac from scratch.")
+                                Text("Also stores credentials in iCloud Keychain, so they return on a new Mac. Only works with iCloud Keychain on; includes a CGM you monitor for someone else.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -97,10 +97,6 @@ struct GeneralSettingsView: View {
                                 .scaleEffect(0.7, anchor: .trailing)
                                 .onChange(of: syncCredentialsToICloud) { _, _ in applyCredentialSyncChange() }
                         }
-                        Text("Only has an effect if iCloud Keychain is switched on in System Settings — GlucoseBar cannot tell whether it is. This includes the credentials of a CGM you monitor for someone else, and deleting a source will then remove its credentials on your other devices as well.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                         if let credentialSyncError {
                             Text(credentialSyncError)
                                 .font(.caption)
