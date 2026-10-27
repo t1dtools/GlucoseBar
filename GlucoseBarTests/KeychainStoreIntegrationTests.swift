@@ -105,4 +105,22 @@ final class KeychainStoreIntegrationTests: XCTestCase {
 
 
 
+
+    /// The debug readout has to distinguish "a keychain holds it" from "nothing has
+    /// it" — reporting a stored credential as absent sent someone looking for
+    /// credentials that were there all along.
+    func testPresenceDescriptionReportsTheStoreHoldingEachCredential() throws {
+        let id = UUID()
+        try store.setSecret("presence-secret-xyz", for: .nightscoutToken, sourceId: id)
+
+        let described = store.presenceDescription(for: id)
+
+        XCTAssertTrue(described.contains("nsSecret="), described)
+        XCTAssertFalse(described.contains("nsSecret=absent"), "a stored credential must not be reported as absent: \(described)")
+        XCTAssertTrue(described.contains("dxPassword=absent"), "an unset field should be absent: \(described)")
+        XCTAssertFalse(described.contains("unreadable"), "the store is reachable here: \(described)")
+        XCTAssertFalse(described.contains("presence-secret-xyz"), "presence must never include the value")
+
+        XCTAssertFalse(store.activeStoreDescription.isEmpty)
+    }
 }

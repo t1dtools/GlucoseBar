@@ -226,6 +226,11 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         credentials.presenceDescription(for: sourceId)
     }
 
+    /// Debug-only: which keychain this process is actually using.
+    var credentialStoreDescription: String {
+        credentials.activeStoreDescription
+    }
+
     /// Writes a credential to the keychain and clears any plaintext copy left by an
     /// older release. Never clears `credentialSaveError`: one field failing must not
     /// be masked by the next one succeeding.

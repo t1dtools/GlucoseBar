@@ -292,6 +292,7 @@ struct SettingsView: View {
                     DebugSettingsView()
                         .environmentObject(source.settings)
                         .environmentObject(source.glucose)
+                        .environmentObject(sourceManager)
                 }
             case .about:
                 AboutView()

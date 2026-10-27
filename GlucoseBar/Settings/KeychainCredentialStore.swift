@@ -157,16 +157,30 @@ struct KeychainCredentialStore: CredentialStoring {
         }
     }
 
-    /// Presence only — which store holds each field, never a value. Used by the
-    /// debug screen to tell "stored where this build does not look" apart from
-    /// "not stored at all".
+    /// Presence only — which store holds each field, never a value.
+    ///
+    /// Reports the store that has it, "absent" when neither does, and the `OSStatus`
+    /// when a store could not be queried at all. An unreadable store and an empty
+    /// one are different problems, and reporting both as "absent" sent someone
+    /// hunting for credentials that were there the whole time.
     func presenceDescription(for sourceId: UUID) -> String {
         CredentialField.allCases.map { field in
-            let found = Backend.allCases.filter { backend in
-                ((try? read(field, sourceId: sourceId, backend: backend)) ?? nil) != nil
+            let parts = Backend.allCases.compactMap { backend -> String? in
+                switch readResult(field, sourceId: sourceId, backend: backend) {
+                case .found: return backend.name
+                case .absent: return nil
+                case .unreadable(let status): return "\(backend.name)=unreadable(\(status))"
+                }
             }
-            return "\(field.rawValue)=\(found.isEmpty ? "absent" : found.map(\.name).joined(separator: "+"))"
+            return "\(field.rawValue)=\(parts.isEmpty ? "absent" : parts.joined(separator: "+"))"
         }.joined(separator: " ")
+    }
+
+    var activeStoreDescription: String {
+        switch preferredBackend {
+        case .dataProtection: return "modern keychain"
+        case .legacy: return "login keychain (this build cannot use the modern one)"
+        }
     }
 
     // MARK: - Internals
@@ -192,6 +206,22 @@ struct KeychainCredentialStore: CredentialStoring {
 
     /// Reads from one specific store. A store that is unusable throws, and the
     /// caller's read loop moves on to the other one.
+    private enum ReadResult {
+        case found
+        case absent
+        case unreadable(Int32)
+    }
+
+    private func readResult(_ field: CredentialField, sourceId: UUID, backend: Backend) -> ReadResult {
+        do {
+            return try read(field, sourceId: sourceId, backend: backend) == nil ? .absent : .found
+        } catch CredentialStoreError.keychain(let status) {
+            return .unreadable(status)
+        } catch {
+            return .unreadable(0)
+        }
+    }
+
     private func read(_ field: CredentialField, sourceId: UUID, backend: Backend) throws -> String? {
         var query = baseQuery(field, sourceId, synchronizable: kSecAttrSynchronizableAny, backend: backend)
         query[kSecMatchLimit] = kSecMatchLimitOne

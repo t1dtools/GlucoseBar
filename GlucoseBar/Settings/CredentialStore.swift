@@ -80,6 +80,10 @@ protocol CredentialStoring: Sendable {
     /// screen tell "stored somewhere this build does not look" apart from "not
     /// stored at all".
     func presenceDescription(for sourceId: UUID) -> String
+
+    /// Which store this process is actually reading and writing, for the debug
+    /// screen: the choice is made at runtime and is not obvious from the outside.
+    var activeStoreDescription: String { get }
 }
 
 /// In-memory implementation for tests and previews.
@@ -172,6 +176,8 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
             return "\(field.rawValue)=\(present ? "in-memory" : "absent")"
         }.joined(separator: " ")
     }
+
+    var activeStoreDescription: String { "in-memory (tests)" }
 }
 
 /// Whether credentials should also be stored in iCloud Keychain.

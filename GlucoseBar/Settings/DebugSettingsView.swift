@@ -10,6 +10,7 @@ import SwiftUI
 struct DebugSettingsView: View {
     @EnvironmentObject var s: SettingsStore
     @EnvironmentObject var g: Glucose
+    @EnvironmentObject var sourceManager: SourceManager
 
     @State private var showCopiedConfirmation = false
     @State private var showResetConfirmation = false
@@ -101,12 +102,27 @@ struct DebugSettingsView: View {
                     .padding(.top, 8)
 
                 GroupBox {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(s.credentialPresenceDescription)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("Presence only — which keychain holds each credential, never the values. Use this to tell \"stored somewhere this build does not look\" apart from \"not stored at all\".")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Active store: \(s.credentialStoreDescription)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        // Per source, and labelled: this pane is not source-scoped, so
+                        // reporting one anonymous row made a Nightscout source's empty
+                        // Tandem field look like a missing Tandem credential.
+                        ForEach(sourceManager.sources) { source in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(source.settings.sourceName) — \(source.settings.cgmProvider.presentable)")
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                                Text(source.settings.credentialPresenceDescription)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+
+                        Text("Presence only, never values. A keychain name means it holds the credential; absent means neither does; unreadable(N) is a keychain error. Each source only stores the credential its own provider uses.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -242,5 +258,6 @@ struct DebugSettingsView: View {
     DebugSettingsView()
         .environmentObject(SettingsStore())
         .environmentObject(Glucose(SettingsStore()))
+        .environmentObject(SourceManager())
         .frame(width: 500)
 }
