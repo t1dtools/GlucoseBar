@@ -82,7 +82,7 @@ struct KeychainCredentialStore: CredentialStoring {
                     if backend != preferredBackend {
                         logger.dlog("\(field.rawValue) was in the \(backend.name) keychain; moving it to the \(preferredBackend.name) one", category: "credentials", level: .default)
                         do {
-                            try write(value, for: field, sourceId: sourceId, mode: CredentialSyncPreference.mode)
+                            try write(value, for: field, sourceId: sourceId)
                         } catch {
                             // The value is still readable where it is, so do not fail.
                             logger.dlog("Could not move \(field.rawValue) to the \(preferredBackend.name) keychain: \(error)", category: "credentials", level: .error)
@@ -100,7 +100,7 @@ struct KeychainCredentialStore: CredentialStoring {
     }
 
     func setSecret(_ secret: String, for field: CredentialField, sourceId: UUID) throws {
-        try write(secret, for: field, sourceId: sourceId, mode: CredentialSyncPreference.mode)
+        try write(secret, for: field, sourceId: sourceId)
     }
 
     func deleteSecret(for field: CredentialField, sourceId: UUID) throws {
@@ -146,15 +146,6 @@ struct KeychainCredentialStore: CredentialStoring {
             }
         }
         if let lastError { throw lastError }
-    }
-
-    func migrateSecrets(for sourceId: UUID, to mode: CredentialSyncMode) throws {
-        for field in CredentialField.allCases {
-            // Reads accept either store, so this also picks up a copy written before
-            // the toggle was flipped, or by a differently signed build.
-            guard let existing = try secret(for: field, sourceId: sourceId) else { continue }
-            try write(existing, for: field, sourceId: sourceId, mode: mode)
-        }
     }
 
     /// Presence only — which store holds each field, never a value.
@@ -249,8 +240,12 @@ struct KeychainCredentialStore: CredentialStoring {
     ///
     /// The verification is the important part: without it, a write that reported
     /// success but did not persist would take the caller's fallback copy with it.
-    private func write(_ secret: String, for field: CredentialField, sourceId: UUID, mode: CredentialSyncMode) throws {
-        let backend = try addOrUpdate(secret, for: field, sourceId: sourceId, mode: mode)
+    ///
+    /// Items are written as non-synchronizable: credentials stay on this Mac. Reads
+    /// accept either class regardless, so an item written while a sync option
+    /// existed is still found.
+    private func write(_ secret: String, for field: CredentialField, sourceId: UUID) throws {
+        let backend = try addOrUpdate(secret, for: field, sourceId: sourceId)
 
         guard try read(field, sourceId: sourceId, backend: backend) == secret else {
             logger.dlog("Wrote \(field.rawValue) to the \(backend.name) keychain but could not read it back", category: "credentials", level: .error)
@@ -262,13 +257,15 @@ struct KeychainCredentialStore: CredentialStoring {
         guard backend == .dataProtection else { return }
 
         do {
-            try delete(field, sourceId: sourceId, backend: backend, synchronizable: !mode.isSynchronizable)
+            // Clears any synchronizable copy left by an earlier build, which cannot
+            // touch the non-synchronizable item just written.
+            try delete(field, sourceId: sourceId, backend: backend, synchronizable: true)
 
             // The tidy-up must not have taken our item with it. If it did, put it
             // back rather than leaving the user without a credential.
             if try read(field, sourceId: sourceId, backend: backend) != secret {
                 logger.dlog("Tidying the other class removed the live \(field.rawValue); re-adding it", category: "credentials", level: .error)
-                _ = try addOrUpdate(secret, for: field, sourceId: sourceId, mode: mode)
+                _ = try addOrUpdate(secret, for: field, sourceId: sourceId)
             }
         } catch {
             logger.dlog("Could not tidy the other class for \(field.rawValue): \(error)", category: "credentials", level: .error)
@@ -277,11 +274,11 @@ struct KeychainCredentialStore: CredentialStoring {
 
     /// Add-or-update with no cleanup, returning the store it succeeded on.
     @discardableResult
-    private func addOrUpdate(_ secret: String, for field: CredentialField, sourceId: UUID, mode: CredentialSyncMode) throws -> Backend {
+    private func addOrUpdate(_ secret: String, for field: CredentialField, sourceId: UUID) throws -> Backend {
         let data = Data(secret.utf8)
 
         func attempt(_ backend: Backend) -> OSStatus {
-            let updateQuery = baseQuery(field, sourceId, synchronizable: mode.isSynchronizable, backend: backend)
+            let updateQuery = baseQuery(field, sourceId, synchronizable: false, backend: backend)
             let attributes: [CFString: Any] = [
                 kSecValueData: data,
                 kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock,

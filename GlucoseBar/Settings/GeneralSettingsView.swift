@@ -14,8 +14,6 @@ struct GeneralSettingsView: View {
     @EnvironmentObject var sourceManager: SourceManager
 
     @State private var showDebugConfirmation = false
-    @State private var syncCredentialsToICloud = CredentialSyncPreference.isEnabled
-    @State private var credentialSyncError: String?
 
     var body: some View {
         ScrollView {
@@ -79,60 +77,7 @@ struct GeneralSettingsView: View {
                             .scaleEffect(0.7, anchor: .trailing)
                     }.padding()
                 }
-
-                Text("Credentials").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10)
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Sync credentials with iCloud Keychain")
-                                Text("Also stores credentials in iCloud Keychain, so they return on a new Mac. Only works with iCloud Keychain on; includes a CGM you monitor for someone else.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer()
-                            Toggle("", isOn: $syncCredentialsToICloud)
-                                .toggleStyle(.switch).tint(.blue).fixedSize()
-                                .scaleEffect(0.7, anchor: .trailing)
-                                .onChange(of: syncCredentialsToICloud) { _, _ in applyCredentialSyncChange() }
-                        }
-                        if let credentialSyncError {
-                            Text(credentialSyncError)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }.padding()
-                }
             }.padding()
         }
-    }
-
-    /// Re-stores every source's credentials in the class the toggle now selects.
-    ///
-    /// The switch is explicit rather than automatic because the two keychain item
-    /// classes are separate spaces: an item written as synchronizable is not returned
-    /// by a query for local items, and vice versa. Migrating them together is what
-    /// keeps exactly one copy per credential and avoids the app silently failing to
-    /// find a credential it still has.
-    private func applyCredentialSyncChange() {
-        UserDefaults.standard.set(syncCredentialsToICloud, forKey: CredentialSyncPreference.defaultsKey)
-
-        let mode: CredentialSyncMode = syncCredentialsToICloud ? .iCloudKeychain : .local
-        let store = KeychainCredentialStore()
-        var failures: [String] = []
-
-        for source in sourceManager.sources {
-            do {
-                try store.migrateSecrets(for: source.id, to: mode)
-            } catch {
-                failures.append(source.settings.sourceName)
-            }
-        }
-
-        credentialSyncError = failures.isEmpty
-            ? nil
-            : String(localized: "GlucoseBar could not move the credentials for: ", comment: "Prefix of the message shown when moving credentials between keychain classes fails, followed by source names") + failures.joined(separator: ", ")
     }
 }

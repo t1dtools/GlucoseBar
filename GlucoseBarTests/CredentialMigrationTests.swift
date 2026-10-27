@@ -243,30 +243,6 @@ final class CredentialMigrationTests: XCTestCase {
         XCTAssertNil(try credentials.secret(for: .nightscoutToken, sourceId: removed))
     }
 
-    // MARK: - iCloud Keychain toggle
-
-    func testMigratingASourceReStoresItsCredentialsInTheNewClass() throws {
-        let id = UUID()
-        try credentials.setSecret("token", for: .nightscoutToken, sourceId: id)
-
-        try credentials.migrateSecrets(for: id, to: .iCloudKeychain)
-
-        XCTAssertEqual(credentials.lastWriteMode, .iCloudKeychain, "the migration must write through the new class")
-        XCTAssertEqual(try credentials.secret(for: .nightscoutToken, sourceId: id), "token", "the value must survive the move")
-
-        try credentials.migrateSecrets(for: id, to: .local)
-
-        XCTAssertEqual(credentials.lastWriteMode, .local)
-        XCTAssertEqual(try credentials.secret(for: .nightscoutToken, sourceId: id), "token")
-    }
-
-    func testSyncPreferenceDefaultsToOff() {
-        XCTAssertFalse(CredentialSyncPreference.isEnabled)
-        XCTAssertEqual(CredentialSyncPreference.mode, .local)
-        XCTAssertFalse(CredentialSyncMode.local.isSynchronizable)
-        XCTAssertTrue(CredentialSyncMode.iCloudKeychain.isSynchronizable)
-    }
-
     // MARK: - Never lose the only copy
 
     /// The failure that lost a credential: the write reported success, so the

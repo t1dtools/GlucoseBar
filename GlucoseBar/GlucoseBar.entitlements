@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<dict/>
+<dict>
+	<!--
+	  Required for the data-protection ("modern") keychain on macOS. Without it
+	  every modern-keychain call fails with errSecMissingEntitlement (-34018) and
+	  the app silently falls back to the deprecated login keychain. The app is
+	  sandboxed (ENABLE_APP_SANDBOX), and a sandboxed app needs this before the
+	  system will let it use its own access group.
+	-->
+	<key>com.apple.security.keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)t1d.tools.GlucoseBar</string>
+	</array>
+</dict>
 </plist>

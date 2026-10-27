@@ -31,21 +31,6 @@ enum CredentialField: String, CaseIterable, Sendable {
     }
 }
 
-/// Which class a credential is stored in.
-///
-/// The two classes are separate item spaces: an item written as synchronizable is
-/// not returned by a query that asks only for non-synchronizable items and vice
-/// versa. Writes therefore always name their class explicitly and clean up the
-/// other one, so a given (source, field) has exactly one copy.
-enum CredentialSyncMode: Sendable {
-    /// This Mac's keychain only.
-    case local
-    /// This Mac's keychain, plus iCloud Keychain when the user has it enabled.
-    case iCloudKeychain
-
-    var isSynchronizable: Bool { self == .iCloudKeychain }
-}
-
 enum CredentialStoreError: Error, Equatable {
     /// The keychain returned an unexpected `OSStatus`.
     case keychain(status: Int32)
@@ -72,10 +57,6 @@ protocol CredentialStoring: Sendable {
     /// Removes every credential GlucoseBar stores, for every source. Used by the
     /// "reset all data" path, which wipes the settings store wholesale.
     func deleteAllSecrets() throws
-    /// Re-stores each of a source's secrets in `mode`, leaving exactly one copy in
-    /// one item space. Used when the user flips the iCloud Keychain toggle.
-    func migrateSecrets(for sourceId: UUID, to mode: CredentialSyncMode) throws
-
     /// Presence only — which store holds each field, never a value. Lets the debug
     /// screen tell "stored somewhere this build does not look" apart from "not
     /// stored at all".
@@ -92,8 +73,7 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [String: String] = [:]
 
-    /// When true, every write throws, so the migration's failure handling can be
-    /// tested. Writes are the only thing that can fail.
+    /// When true, every write throws, so a failed write can be tested.
     var failsWrites = false
 
     /// When true, reads throw — the "keychain is locked" case.
@@ -105,10 +85,6 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
     var hidesWritesFromReads = false
 
     private var writtenFields: Set<String> = []
-
-    /// The mode the last write went through, so a caller can assert that flipping
-    /// the toggle re-stores credentials.
-    private(set) var lastWriteMode: CredentialSyncMode?
 
     private func key(_ field: CredentialField, _ sourceId: UUID) -> String {
         "\(sourceId.uuidString).\(field.rawValue)"
@@ -123,16 +99,11 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
     }
 
     func setSecret(_ secret: String, for field: CredentialField, sourceId: UUID) throws {
-        try setSecret(secret, for: field, sourceId: sourceId, mode: .local)
-    }
-
-    private func setSecret(_ secret: String, for field: CredentialField, sourceId: UUID, mode: CredentialSyncMode) throws {
         lock.lock()
         defer { lock.unlock() }
         if failsWrites { throw CredentialStoreError.unavailable }
         storage[key(field, sourceId)] = secret
         writtenFields.insert(key(field, sourceId))
-        lastWriteMode = mode
     }
 
     func deleteSecret(for field: CredentialField, sourceId: UUID) throws {
@@ -154,20 +125,6 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
         storage.removeAll()
     }
 
-    func migrateSecrets(for sourceId: UUID, to mode: CredentialSyncMode) throws {
-        // Storage is class-agnostic in memory, but re-write through the mode so a
-        // test can assert the migration ran.
-        lock.lock()
-        let prefix = "\(sourceId.uuidString)."
-        let entries = storage.filter { $0.key.hasPrefix(prefix) }
-        lock.unlock()
-
-        for (storedKey, value) in entries {
-            guard let field = CredentialField.allCases.first(where: { key($0, sourceId) == storedKey }) else { continue }
-            try setSecret(value, for: field, sourceId: sourceId, mode: mode)
-        }
-    }
-
     func presenceDescription(for sourceId: UUID) -> String {
         lock.lock()
         defer { lock.unlock() }
@@ -178,21 +135,4 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
     }
 
     var activeStoreDescription: String { "in-memory (tests)" }
-}
-
-/// Whether credentials should also be stored in iCloud Keychain.
-///
-/// A global setting, like debug mode, rather than per-source: it describes what
-/// happens to every source's credentials. Defaults to off, and is read on each
-/// write so flipping it takes effect without rebuilding the store.
-enum CredentialSyncPreference {
-    static let defaultsKey = "credentialSyncToICloudKeychain"
-
-    static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: defaultsKey)
-    }
-
-    static var mode: CredentialSyncMode {
-        isEnabled ? .iCloudKeychain : .local
-    }
 }

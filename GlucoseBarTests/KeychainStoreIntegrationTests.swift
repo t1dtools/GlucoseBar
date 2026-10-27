@@ -79,17 +79,34 @@ final class KeychainStoreIntegrationTests: XCTestCase {
         XCTAssertNil(try store.secret(for: .tandemPassword, sourceId: removed))
     }
 
-    /// The invariant the iCloud toggle depends on: after migrating, the credential
-    /// is still readable and there is exactly one copy — not one in each class.
-    func testMigrationBetweenClassesKeepsExactlyOneReadableCopy() throws {
+    /// Items written while a sync option existed (the synchronizable class) must
+    /// still be found, and deleting a credential must clear both classes.
+    func testItemsFromAnEarlierSyncedBuildAreStillFoundAndDeleted() throws {
         let id = UUID()
-        try store.setSecret("value", for: .dexcomPassword, sourceId: id)
+        let account = "\(id.uuidString).nsSecret"
 
-        try store.migrateSecrets(for: id, to: .iCloudKeychain)
-        XCTAssertEqual(try store.secret(for: .dexcomPassword, sourceId: id), "value", "must be readable after moving to the synced class")
+        // Write the item the way a build with a sync toggle would have.
+        let item: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: account,
+            kSecAttrSynchronizable: true,
+            kSecValueData: Data("from-an-earlier-build".utf8),
+            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        let status = SecItemAdd(item as CFDictionary, nil)
+        XCTAssertTrue(
+            status == errSecSuccess || status == errSecDuplicateItem,
+            "could not set up a synchronizable item: \(status)"
+        )
 
-        try store.migrateSecrets(for: id, to: .local)
-        XCTAssertEqual(try store.secret(for: .dexcomPassword, sourceId: id), "value", "and after moving back")
+        XCTAssertEqual(
+            try store.secret(for: .nightscoutToken, sourceId: id), "from-an-earlier-build",
+            "reads must accept either item class"
+        )
+
+        try store.deleteSecret(for: .nightscoutToken, sourceId: id)
+        XCTAssertNil(try store.secret(for: .nightscoutToken, sourceId: id), "deleting must clear both classes")
     }
 
     func testDeleteAllSecretsRemovesEverything() throws {
