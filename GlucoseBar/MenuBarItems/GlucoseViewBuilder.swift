@@ -87,7 +87,7 @@ struct MenuBarView: View {
             updateNotice()
             ForEach(menuBarItems, id: \.id) { item in
                 let aid = g.provider.GlucoseSourceExtras.aid
-                let hasAIDData = (s.cgmProvider == .nightscout && s.aidEnableIntegration)
+                let hasAIDData = ((s.cgmProvider == .nightscout || s.cgmProvider == .nocturne) && s.aidEnableIntegration)
                     || s.cgmProvider == .tandemsource
                     || aid != .null
 
