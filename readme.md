@@ -60,7 +60,7 @@ The 1.3.1 release of GlucoseBar adds support for the looping data produced by [L
 
 GlucoseBar reads from your own Nocturne tenant through Nocturne's native v4 API, rather than through its Nightscout compatibility layer. To configure it, input the URL of your tenant with no path, eg. `https://dev.example.com`. If you use a non-standard port, add that after the domain `https://dev.example.com:8080`.
 
-Press Sign in. GlucoseBar shows you a device code and a button that opens Nocturne's approval page for it. Approve the code there, and GlucoseBar will start reading from the instance you signed in to. A sign-in is stored in the macOS keychain, and GlucoseBar renews it on its own; you only do this once per tenant.
+Press Sign in. GlucoseBar shows you a device code and a button that opens Nocturne's approval page for it. Approve the code Nocturne shows you there: it is the same code, and approving it is what lets GlucoseBar read from the instance you signed in to. A sign-in is stored in the macOS keychain, and GlucoseBar renews it on its own; you only do this once per tenant.
 
 Once signed in, GlucoseBar reads your sensor glucose, plus the algorithmic output if you are looping: insulin on board, carbs on board, eventual glucose, forecast curves and the enacted basal rate. It also reads boluses, temp basals and carb entries for the popover's treatment chart.
 
