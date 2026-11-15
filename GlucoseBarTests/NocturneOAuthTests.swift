@@ -465,6 +465,40 @@ final class NocturneOAuthTests: XCTestCase {
         XCTAssertEqual(store.savedCredentials?.refreshToken, "REFRESH-TOKEN-2", "the rotation is persisted")
     }
 
+    // MARK: - Refresh base
+
+    /// This source has a cached pair; another source for the same tenant has since
+    /// rotated the store's record. The refresh must send the store's token: the
+    /// cached one is superseded and would earn an `invalid_grant` that deletes the
+    /// good record.
+    func testRefreshPrefersTheStoreOverASupersededCache() async throws {
+        let store = StubCredentialStore()
+        store.seed(storedCredentials(expiresAt: fixedNow.addingTimeInterval(900)))
+        let sleeps = SleepRecorder()
+        let transport = StubTransport()
+        let client = makeClient(transport: transport, store: store, sleeps: sleeps)
+        let source = NocturneTokenSource(client: client, storage: store, now: { [fixedNow] in fixedNow })
+
+        // This source caches the pair that is current right now.
+        _ = try await source.validAccessToken()
+
+        // Another source (Test Connection, a provider rebuild) rotates the store.
+        store.seed(NocturneCredentials(
+            accessToken: "ACCESS-ROTATED",
+            refreshToken: "REFRESH-ROTATED",
+            expiresAt: fixedNow.addingTimeInterval(900),
+            clientId: clientID,
+            tenantURL: "https://tenant.example"
+        ))
+
+        transport.enqueue(status: 200, body: tokenBody(access: "ACCESS-TOKEN-2", refresh: "REFRESH-TOKEN-2"))
+        _ = try await source.refreshedAccessToken()
+
+        let body = transport.bodies.first ?? ""
+        XCTAssertTrue(body.contains("refresh_token=REFRESH-ROTATED"), body)
+        XCTAssertFalse(body.contains("REFRESH-TOKEN-1"), "the superseded cached token must not go on the wire")
+    }
+
     // MARK: - Sign-out during a refresh
 
     /// A refresh that lands after sign-out must not write the record back: the user
@@ -490,6 +524,76 @@ final class NocturneOAuthTests: XCTestCase {
         XCTAssertNotNil(refreshError, "the superseded refresh must not report success")
         XCTAssertNil(store.savedCredentials, "sign-out must survive the in-flight refresh")
         XCTAssertEqual(store.savedCredentials, nil)
+    }
+
+    /// The guard's contract is the generation, not cancellation. This transport
+    /// ignores cancellation, so the rotated pair really is on its way back when
+    /// the user signs out — and the write must still be dropped, with the guard's
+    /// own error rather than a transport failure.
+    func testGenerationGuardDiscardsASaveThatOutlivesSignOut() async throws {
+        let store = StubCredentialStore()
+        let base = storedCredentials()
+        store.seed(base)
+        let sleeps = SleepRecorder()
+        let transport = StubTransport()
+        transport.enqueue(
+            status: 200,
+            body: tokenBody(access: "ACCESS-TOKEN-2", refresh: "REFRESH-TOKEN-2"),
+            delay: .milliseconds(300),
+            survivesCancellation: true
+        )
+        let client = makeClient(transport: transport, store: store, sleeps: sleeps)
+
+        let refresh = Task { try await client.refresh(base) }
+        try await Task.sleep(for: .milliseconds(60))
+        await client.signOut(base)
+
+        var refreshError: Error?
+        do { _ = try await refresh.value } catch { refreshError = error }
+        XCTAssertEqual(refreshError as? NocturneOAuthError, .sessionEnded,
+                       "the generation guard, not cancellation, dropped the result")
+        XCTAssertEqual(transport.paths.first, "/api/oauth/token", "the refresh did go out")
+        XCTAssertEqual(store.saveCount, 0, "the rotated pair must not be written after sign-out")
+        XCTAssertNil(store.savedCredentials)
+    }
+
+    /// A token response that lands after the sign-in was cancelled must not sign
+    /// the user in: the poll's session ended, so the save is discarded.
+    func testPollResponseArrivingAfterCancelIsDiscarded() async throws {
+        let store = StubCredentialStore()
+        let sleeps = SleepRecorder()
+        let transport = StubTransport()
+        transport.enqueue(status: 200, body: tokenBody(), delay: .milliseconds(200), survivesCancellation: true)
+        let client = makeReadyClient(transport: transport, store: store, sleeps: sleeps)
+        // Build the authorization outside the task: capturing the test case in a
+        // sending closure is a data-race warning under Swift 6.
+        let auth = authorization()
+
+        let poll = Task { try await client.pollForTokens(auth) }
+        try await Task.sleep(for: .milliseconds(60))
+        // What the Cancel button does before it cancels the polling task.
+        client.invalidateSession()
+
+        var pollError: Error?
+        do { _ = try await poll.value } catch { pollError = error }
+        XCTAssertEqual(pollError as? NocturneOAuthError, .sessionEnded)
+        XCTAssertEqual(store.saveCount, 0, "a response that arrived after Cancel must not sign anyone in")
+        XCTAssertNil(store.savedCredentials)
+    }
+
+    // MARK: - Tenant address
+
+    /// The tenant field's copy says "no path", and every v4/OAuth path is appended
+    /// to the validated address: a path here would send every call to
+    /// `/nocturne/api/…` and 404.
+    func testTenantAddressIsTheRootOnly() {
+        XCTAssertNotNil(NocturneTenant.url(from: "https://tenant.example"))
+        XCTAssertNotNil(NocturneTenant.url(from: "https://tenant.example/"), "a bare trailing slash is still the root")
+
+        XCTAssertNil(NocturneTenant.url(from: "https://tenant.example/nocturne"))
+        XCTAssertNil(NocturneTenant.url(from: "https://tenant.example?tenant=x"))
+        XCTAssertNil(NocturneTenant.url(from: "https://tenant.example/#setup"))
+        XCTAssertNil(NocturneTenant.url(from: "ws://tenant.example"), "Nocturne has no socket form")
     }
 
     // MARK: - Secrets
@@ -545,6 +649,10 @@ final class StubTransport: NocturneHTTPTransport, @unchecked Sendable {
         var body: String
         var delay: Duration?
         var error: Error?
+        /// When set, the delay ignores task cancellation. A response that is
+        /// already on the wire arrives even though the caller cancelled, which is
+        /// the case the generation guard exists for.
+        var survivesCancellation: Bool = false
     }
 
     private let lock = NSLock()
@@ -553,10 +661,10 @@ final class StubTransport: NocturneHTTPTransport, @unchecked Sendable {
     private var recordedPaths: [String] = []
     private var recordedBodies: [String] = []
 
-    func enqueue(status: Int = 200, body: String = "{}", delay: Duration? = nil, error: Error? = nil) {
+    func enqueue(status: Int = 200, body: String = "{}", delay: Duration? = nil, error: Error? = nil, survivesCancellation: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
-        replies.append(Reply(status: status, body: body, delay: delay, error: error))
+        replies.append(Reply(status: status, body: body, delay: delay, error: error, survivesCancellation: survivesCancellation))
     }
 
     var requestCount: Int {
@@ -589,12 +697,29 @@ final class StubTransport: NocturneHTTPTransport, @unchecked Sendable {
             throw URLError(.badServerResponse)
         }
         if let delay = reply.delay {
-            try await Task.sleep(for: delay)
+            if reply.survivesCancellation {
+                await Self.waitIgnoringCancellation(delay)
+            } else {
+                try await Task.sleep(for: delay)
+            }
         }
         if let error = reply.error {
             throw error
         }
         return NocturneHTTPResponse(status: reply.status, data: Data(reply.body.utf8))
+    }
+
+    /// Sleeps without honouring task cancellation: `withCheckedContinuation` has
+    /// no cancellation handler, so the request keeps waiting after the caller's
+    /// task was cancelled and then delivers its response normally.
+    private static func waitIgnoringCancellation(_ duration: Duration) async {
+        let seconds = Double(duration.components.seconds)
+            + Double(duration.components.attoseconds) / 1_000_000_000_000_000_000
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                continuation.resume()
+            }
+        }
     }
 
     /// Kept synchronous so the lock is never held across an `await`.

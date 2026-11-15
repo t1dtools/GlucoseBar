@@ -145,6 +145,20 @@ struct NocturneURLSessionTransport: NocturneHTTPTransport {
 struct NocturnePage<Element: Decodable & Sendable>: Decodable, Sendable {
     let data: [Element]
     let pagination: NocturnePagination?
+
+    private enum CodingKeys: String, CodingKey {
+        case data
+        case pagination
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // A tenant with nothing to report may send `data: null` or omit the key
+        // rather than sending an empty array; both mean "no rows" and neither is
+        // a decoding failure.
+        data = try container.decodeIfPresent([Element].self, forKey: .data) ?? []
+        pagination = try container.decodeIfPresent(NocturnePagination.self, forKey: .pagination)
+    }
 }
 
 struct NocturnePagination: Decodable, Sendable, Equatable {

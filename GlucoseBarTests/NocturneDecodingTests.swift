@@ -85,6 +85,45 @@ final class NocturneDecodingTests: XCTestCase {
         XCTAssertNil(NocturneTrend(wire: "Sideways"), "an unknown arrow must not become a wrong one")
     }
 
+    /// Every recorded record carries `mills`, but the model falls back to the ISO
+    /// string: a record without it must still produce a reading at the right time.
+    func testSensorGlucoseWithoutMillsUsesTheIsoTimestamp() throws {
+        let json = #"{"data":[{"id":"no-mills","mgdl":123,"direction":"Flat","timestamp":"2026-11-15T00:23:52.223Z"}],"pagination":{"limit":1,"offset":0}}"#
+        let page = try JSONDecoder().decode(NocturnePage<SensorGlucose>.self, from: Data(json.utf8))
+
+        let record = try XCTUnwrap(page.data.first)
+        XCTAssertNil(record.mills)
+        XCTAssertEqual(try XCTUnwrap(record.date).timeIntervalSince1970, 1_794_702_232.223, accuracy: 0.001)
+        XCTAssertEqual(record.glucoseMgdl, 123)
+    }
+
+    /// A tenant that reports only `mmol` still yields a mg/dL reading through the
+    /// conversion the model documents.
+    func testMmolOnlyRecordConvertsToMgdl() throws {
+        let json = #"{"data":[{"id":"mmol-only","mmol":11.6,"mills":1794702232223}],"pagination":{"limit":1,"offset":0}}"#
+        let page = try JSONDecoder().decode(NocturnePage<SensorGlucose>.self, from: Data(json.utf8))
+
+        let record = try XCTUnwrap(page.data.first)
+        XCTAssertNil(record.mgdl)
+        XCTAssertEqual(try XCTUnwrap(record.glucoseMgdl), 11.6 * 18.0182, accuracy: 0.0001)
+        let entry = try XCTUnwrap(NocturneMapping.glucoseEntries(from: page.data).first)
+        XCTAssertEqual(entry.glucose, 11.6 * 18.0182, accuracy: 0.0001)
+    }
+
+    /// `data: null` and a missing `data` key both mean "no rows": an empty page,
+    /// not a decoding failure that would take the whole fetch down.
+    func testNullAndMissingDataDecodeAsEmptyPages() throws {
+        let nullData = #"{"data":null,"pagination":{"limit":5,"offset":0}}"#
+        let page = try JSONDecoder().decode(NocturnePage<SensorGlucose>.self, from: Data(nullData.utf8))
+        XCTAssertTrue(page.data.isEmpty)
+        XCTAssertEqual(page.pagination?.limit, 5)
+
+        let missingData = #"{"pagination":{"limit":5,"offset":0}}"#
+        let bare = try JSONDecoder().decode(NocturnePage<SensorGlucose>.self, from: Data(missingData.utf8))
+        XCTAssertTrue(bare.data.isEmpty)
+        XCTAssertTrue(NocturneMapping.glucoseEntries(from: bare.data).isEmpty)
+    }
+
     // MARK: - APS snapshots
 
     func testApsSnapshotDecodesLoopValues() throws {

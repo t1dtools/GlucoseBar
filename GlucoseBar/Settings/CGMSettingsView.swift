@@ -225,6 +225,11 @@ struct CGMSettingsView: View {
                 } catch is CancellationError {
                     isStarting = false
                     isWaiting = false
+                } catch NocturneOAuthError.sessionEnded {
+                    // Cancelled while the token response was already in flight: the
+                    // pair was discarded, so this is just a cancel.
+                    isStarting = false
+                    isWaiting = false
                 } catch {
                     isStarting = false
                     isWaiting = false
@@ -235,6 +240,10 @@ struct CGMSettingsView: View {
         }
 
         private func cancelSignIn() {
+            // End the session before cancelling the task: a token response that
+            // has already landed is then discarded instead of signing the user
+            // in with the request they cancelled.
+            s.nocturneCancelSignIn()
             signInTask?.cancel()
             signInTask = nil
             authorization = nil
@@ -289,6 +298,10 @@ struct CGMSettingsView: View {
                         settingsSaveError = String(localized: "The tenant URL must start with http:// or https://", comment: "Validation message for a Nocturne tenant URL that is missing a supported scheme")
                         return false
                     }
+                    guard NocturneTenant.isRoot(url) else {
+                        settingsSaveError = String(localized: "The tenant URL must be the address only: remove the path, query, or fragment.", comment: "Validation message for a Nocturne tenant URL that includes a path, query, or fragment")
+                        return false
+                    }
                     s.nocturneURL = url.absoluteString
                 case .failure(let invalid):
                     settingsSaveError = invalid.message
@@ -330,8 +343,12 @@ struct CGMSettingsView: View {
                         isPresented: $isDeletingCGMProvider
                     ) {
                         Button("Delete") {
-                            Task {
-                                s.deleteCGMProvider()
+                            Task { @MainActor in
+                                // Await the delete before rebuilding: the running
+                                // provider holds a cached Nocturne token and would
+                                // keep fetching after its record is gone.
+                                await s.deleteCGMProvider()
+                                g.reset(s)
                             }
                             isDeletingCGMProvider = false
                         }
