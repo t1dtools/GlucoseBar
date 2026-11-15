@@ -204,6 +204,21 @@ final class NocturneRefreshGate: @unchecked Sendable {
         return generations[key, default: 0] == generation
     }
 
+    /// Runs `write` only if no sign-out landed since `generation`, with the check
+    /// and the write in one critical section.
+    ///
+    /// `isCurrent` followed by a write is check-then-act: a sign-out between the
+    /// two would leave a record behind that the user has already deleted. Holding
+    /// the lock across both closes that window. Returns `false` when the session
+    /// ended, so the caller can drop the result instead of reporting it as saved.
+    func commitIfCurrent(key: String, generation: Int, _ write: () throws -> Void) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard generations[key, default: 0] == generation else { return false }
+        try write()
+        return true
+    }
+
     /// Sign-out: cancel anything in flight for this tenant and make every refresh
     /// that started before now stale.
     func endSession(for key: String) {
@@ -382,6 +397,9 @@ struct NocturneOAuthClient: Sendable {
     /// requires. Everything else is terminal.
     func pollForTokens(_ authorization: NocturneDeviceAuthorization) async throws -> NocturneCredentials {
         var interval = max(authorization.interval, 1)
+        // The poll started in this session; a response that lands after the user
+        // cancelled belongs to a session that no longer exists.
+        let generation = NocturneRefreshGate.shared.generation(for: tenantKey)
 
         while true {
             if authorization.hasExpired(at: now()) {
@@ -398,7 +416,14 @@ struct NocturneOAuthClient: Sendable {
             switch try tokenGrant(from: response) {
             case .tokens(let payload):
                 let credentials = makeCredentials(from: payload, clientId: authorization.clientId)
-                try storage.saveCredentials(credentials)
+                // A Cancel only stops the loop; a response already in flight still
+                // arrives here. Discard it the way sign-out discards a refresh, so
+                // the user is not signed in by the request they cancelled.
+                guard !Task.isCancelled else { throw NocturneOAuthError.sessionEnded }
+                let committed = try NocturneRefreshGate.shared.commitIfCurrent(key: tenantKey, generation: generation) {
+                    try storage.saveCredentials(credentials)
+                }
+                guard committed else { throw NocturneOAuthError.sessionEnded }
                 log("Device grant approved", level: .info)
                 return credentials
             case .pending:
@@ -448,22 +473,27 @@ struct NocturneOAuthClient: Sendable {
                     refreshToken: payload.refreshToken,
                     expiresAt: expiryDate(for: payload)
                 )
-                // A sign-out that landed while this request was in flight wins:
-                // writing the rotated pair now would sign the user back in with a
-                // refresh token the tenant never revoked.
-                guard NocturneRefreshGate.shared.isCurrent(key: tenantKey, generation: generation) else {
-                    throw NocturneOAuthError.sessionEnded
-                }
-
+                // One record, one write: new access token and the refresh token
+                // it replaced land together or not at all. The gate holds its lock
+                // across the liveness check and the write, so a sign-out cannot
+                // land in a gap between the two and be overwritten.
+                let committed: Bool?
                 do {
-                    // One record, one write: new access token and the refresh
-                    // token it replaced land together or not at all.
-                    try storage.saveCredentials(rotated)
+                    committed = try NocturneRefreshGate.shared.commitIfCurrent(key: tenantKey, generation: generation) {
+                        try storage.saveCredentials(rotated)
+                    }
                 } catch {
                     // The session still works for this run; only the next launch
                     // pays for it. Losing the rotated token silently would be
                     // worse, so this is logged loudly without any token value.
                     log("Could not persist the rotated Nocturne refresh token", level: .error)
+                    committed = nil
+                }
+                // A sign-out that landed while this request was in flight wins:
+                // writing the rotated pair would sign the user back in with a
+                // refresh token the tenant never revoked.
+                if committed == false {
+                    throw NocturneOAuthError.sessionEnded
                 }
                 log("Refreshed the access token", level: .debug)
                 return rotated
@@ -795,7 +825,7 @@ final class NocturneTokenSource: NocturneTokenProvider, NocturneForcingRefresh, 
             return stored
         }
 
-        guard let base = snapshot() ?? (try? storage.credentials(forTenant: client.tenantKey)) else {
+        guard let base = refreshBase() else {
             throw NocturneOAuthError.notConfigured
         }
 
@@ -807,10 +837,26 @@ final class NocturneTokenSource: NocturneTokenProvider, NocturneForcingRefresh, 
     /// This is what the API client's 401 retry calls: our clock said the token was
     /// good, the server disagreed, so the only useful retry is a rotated token.
     func refreshedAccessToken() async throws -> String {
-        guard let base = snapshot() ?? (try? storage.credentials(forTenant: client.tenantKey)) else {
+        guard let base = refreshBase() else {
             throw NocturneOAuthError.notConfigured
         }
         return try await refreshOnce(base).accessToken
+    }
+
+    /// The record to rotate from. The stored one wins: another token source for
+    /// this tenant (Test Connection, a provider rebuild) may have rotated it since
+    /// this object cached its copy, and sending the superseded refresh token would
+    /// earn an `invalid_grant` that deletes the store's good record.
+    ///
+    /// The in-memory copy is only a fallback for a store read that failed.
+    private func refreshBase() -> NocturneCredentials? {
+        do {
+            // No record, or one belonging to another tenant: nil, not a reason to
+            // trust a cache that cannot be newer than the store.
+            return try storage.credentials(forTenant: client.tenantKey)
+        } catch {
+            return snapshot()
+        }
     }
 
     /// Forgets the in-memory copy, e.g. after signing out.

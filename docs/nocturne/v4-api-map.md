@@ -1,10 +1,10 @@
 # Nocturne v4 API map
 
-Probed against the operator's tenant (`https://stokholm.nocturne.run`) on
-2026-11-15. Every claim below carries an excerpt of a response actually received
-from that tenant. Token, refresh-token, device-code and client-id values are
-redacted; device and app names are placeholders; glucose numbers and timestamps
-are as they came back.
+Probed against the operator's tenant, whose host is shown here as the placeholder
+`https://<tenant>.nocturne.run`, on 2026-11-15. Every claim below carries an
+excerpt of a response actually received from that tenant. Token, refresh-token,
+device-code and client-id values are redacted; device and app names are
+placeholders; glucose numbers and timestamps are as they came back.
 
 ## Probe status
 
@@ -55,8 +55,8 @@ is *not* listed there, but works — see §2).
 ```
 {"device_code":"<redacted>",
  "user_code":"XXXX-XXXX",
- "verification_uri":"https://stokholm.nocturne.run/oauth/device",
- "verification_uri_complete":"https://stokholm.nocturne.run/oauth/device?user_code=XXXX-XXXX",
+ "verification_uri":"https://<tenant>.nocturne.run/oauth/device",
+ "verification_uri_complete":"https://<tenant>.nocturne.run/oauth/device?user_code=XXXX-XXXX",
  "expires_in":1800,
  "interval":5}
 ```
@@ -65,7 +65,7 @@ is *not* listed there, but works — see §2).
 login page, and the result is identical with and without an `Origin` header:
 
 ```
-GET https://stokholm.nocturne.run/oauth/device
+GET https://<tenant>.nocturne.run/oauth/device
 HTTP/2 303
 location: /auth/login?returnUrl=%2Foauth%2Fdevice
 
@@ -74,7 +74,7 @@ HTTP/2 303
 location: /auth/login?returnUrl=%2Foauth%2Fdevice
 ```
 
-Following the redirect lands on `https://stokholm.nocturne.run/auth/login?…`
+Following the redirect lands on `https://<tenant>.nocturne.run/auth/login?…`
 (200). **But the URL is built from `Origin` at the device endpoint itself**, so a
 native client must not send one:
 
