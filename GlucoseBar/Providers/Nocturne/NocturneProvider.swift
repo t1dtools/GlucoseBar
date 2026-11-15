@@ -90,7 +90,13 @@ final class Nocturne: Provider, @unchecked Sendable {
             let page = try await client.sensorGlucose(limit: limit)
             guard !Task.isCancelled else { return }
             noteResponseReceived()
-            clearIssue()
+            // The AID stage below can raise an issue of its own, and clearing here
+            // made the banner flip cleared→set on every cycle for a loop-bearing
+            // tenant. The board is cleared by whichever stage ran: glucose alone,
+            // or the AID stage when it has nothing to report.
+            if !aidEnabled {
+                clearIssue()
+            }
 
             let entries = NocturneMapping.glucoseEntries(from: page.data)
             if limit == Self.incrementalFetchLimit {
@@ -129,6 +135,8 @@ final class Nocturne: Provider, @unchecked Sendable {
             guard let aps = apsPage.data.first else {
                 GlucoseSourceExtras = NocturneMapping.extras(aps: nil, pump: nil, latestTempBasal: nil)
                 RemoteGlucoseSource = .null
+                // No loop to report about: a healthy fetch clears the board.
+                clearIssue()
                 return
             }
 
@@ -172,6 +180,9 @@ final class Nocturne: Provider, @unchecked Sendable {
 
             plog("nocturne: AID \(device.rawValue), \(bolusPage.data.count) boluses, \(tempBasalPage.data.count) temp basals, \(carbPage.data.count) carbs",
                  category: "nocturne", level: .debug)
+            // Both stages are healthy: the AID stage owns the clear so it does not
+            // happen before this stage has had its say.
+            clearIssue()
         } catch let error as NocturneAPIError {
             // The glucose fetch already succeeded, so this is about the AID
             // endpoints, not the tenant address. Keep the readings.
@@ -280,9 +291,13 @@ final class Nocturne: Provider, @unchecked Sendable {
     ///
     /// Glucose already arrived from this tenant, so the address is demonstrably
     /// right: a 404 here means "this tenant has no APS data at these endpoints",
-    /// not "check the tenant address". A tenant that has never reported a loop
-    /// gets no banner at all — there is no AID system to complain about, and
-    /// saying nothing is also what stops the banner flickering every cycle.
+    /// not "check the tenant address".
+    ///
+    /// Only a 404 on a tenant that has never reported a loop is silent — there is
+    /// no AID system to complain about. A missing scope (403), a server error or a
+    /// decoding failure is real even on the very first cycle: `RemoteGlucoseSource`
+    /// is only set after a *successful* AID fetch, so gating all failures on it
+    /// would leave a broken AID panel unexplained forever.
     private func reportAIDFailure(_ error: NocturneAPIError) {
         if case .transport = error {
             noteTransportFailure()
@@ -291,8 +306,12 @@ final class Nocturne: Provider, @unchecked Sendable {
         }
         plog("nocturne AID request failed: \(error.errorDescription ?? "unknown")", category: "nocturne", level: .error)
 
-        // No loop was ever seen on this tenant: nothing to report.
-        guard RemoteGlucoseSource != .null else { return }
+        // A tenant that never had a loop and answers 404: nothing to report, and
+        // the healthy glucose fetch clears whatever an earlier cycle left.
+        if case .notFound = error, RemoteGlucoseSource == .null {
+            clearIssue()
+            return
+        }
 
         switch error {
         case .notFound:
