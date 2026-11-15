@@ -1,0 +1,52 @@
+{
+  "data": [
+    {
+      "carbs": 55,
+      "syncIdentifier": null,
+      "carbTime": null,
+      "absorptionTime": null,
+      "fatGrams": null,
+      "proteinGrams": null,
+      "id": "01a1db8f-05cf-7026-8580-dfb5c6b4e0b8",
+      "timestamp": "2026-11-14T19:35:15.029Z",
+      "mills": 1794684915029,
+      "utcOffset": 0,
+      "device": "AID-APP",
+      "app": null,
+      "dataSource": "SOURCE-A",
+      "correlationId": "01a1db8f-05a4-711d-a65d-45d8854842de",
+      "legacyId": "CARB-LEGACY",
+      "createdAt": "2026-11-14T19:35:45.889696Z",
+      "modifiedAt": "2026-11-14T19:35:45.889696Z",
+      "additionalProperties": {
+        "id": "D9B24AF0-E2C8-4BAB-BC76-A89A335B1C1C"
+      }
+    },
+    {
+      "carbs": 35,
+      "syncIdentifier": null,
+      "carbTime": null,
+      "absorptionTime": null,
+      "fatGrams": null,
+      "proteinGrams": null,
+      "id": "01a1db81-4d74-7c59-b5fe-2c596695e1df",
+      "timestamp": "2026-11-14T19:19:04.59Z",
+      "mills": 1794683944590,
+      "utcOffset": 0,
+      "device": "AID-APP",
+      "app": null,
+      "dataSource": "SOURCE-A",
+      "correlationId": "01a1db81-4d3f-7327-8315-74046689de3e",
+      "legacyId": "CARB-LEGACY",
+      "createdAt": "2026-11-14T19:20:46.73511Z",
+      "modifiedAt": "2026-11-14T19:20:46.73511Z",
+      "additionalProperties": {
+        "id": "3B7E8731-7339-4FE7-9016-00E8DB96EC88"
+      }
+    }
+  ],
+  "pagination": {
+    "limit": 2,
+    "offset": 0
+  }
+}

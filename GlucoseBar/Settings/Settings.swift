@@ -63,6 +63,19 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
     @Published var tandemRegion: TandemRegion = .us
     @Published var tandemPumpAssignmentId: String = ""
 
+    // Nocturne
+    /// The tenant's own root address. There is no token field: Nocturne's
+    /// credentials are an OAuth record in the keychain, written by the sign-in
+    /// flow and never shown.
+    @Published var nocturneURL: String = ""
+    /// Mirrors the presence of a stored Nocturne record so the settings view can
+    /// switch between "Sign in" and "Sign out" without reading the keychain on
+    /// every redraw.
+    @Published private(set) var nocturneSignedIn: Bool = false
+    /// Listens for a grant the OAuth client confirmed dead, so the screen stops
+    /// claiming the user is signed in without requiring a restart.
+    private var nocturneSessionObserver: NSObjectProtocol?
+
     // AID
     @Published var aidEnableAID: Bool = false
 
@@ -128,6 +141,22 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         self.defaults = defaults
         self.credentials = credentials
         load()
+
+        nocturneSessionObserver = NotificationCenter.default.addObserver(
+            forName: .nocturneSessionEnded,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            // Pull out the tenant before hopping actors: `Notification` is not
+            // Sendable, but the string that names our tenant is.
+            let endedTenant = notification.object as? String
+            Task { @MainActor [weak self] in
+                guard let self, let endedTenant else { return }
+                // Only react to our own tenant: the record that died belongs to one.
+                guard self.nocturneOAuthClient()?.tenantKey == endedTenant else { return }
+                self.refreshNocturneState()
+            }
+        }
         // Re-open the log file if debug mode was already enabled before this launch.
         // This is where file rotation happens: the previous session's debug.log gets
         // archived with a timestamp before a fresh one is opened.
@@ -426,6 +455,10 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         self.tandemRegion = tdmRgn == TandemRegion.eu.rawValue ? .eu : .us
         self.tandemPumpAssignmentId = defaults.string(forKey: key("tandemPumpAssignmentId")) ?? ""
 
+        // Nocturne: address only. The sign-in record lives in the keychain.
+        self.nocturneURL = defaults.string(forKey: key("nocturneURL")) ?? ""
+        self.refreshNocturneState()
+
         // AID Source - migrate from legacy aidSource enum if present
         if let oldAidSource = defaults.string(forKey: key("aidSource")) {
             self.aidEnableAID = oldAidSource != "None"
@@ -527,6 +560,9 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         defaults.set(self.tandemRegion.rawValue, forKey: key("tandemRegion"))
         defaults.set(self.tandemPumpAssignmentId, forKey: key("tandemPumpAssignmentId"))
 
+        // Nocturne
+        defaults.set(self.nocturneURL, forKey: key("nocturneURL"))
+
         // AID Source
         defaults.set(self.aidEnableAID, forKey: key("aidEnableAID"))
 
@@ -603,10 +639,119 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
             defaults.removeObject(forKey: key("tandemEmail"))
             deleteCredential(.tandemPassword)
             defaults.removeObject(forKey: key("tandemVerified"))
+        case .nocturne:
+            // Revoke the grant at the tenant, best effort: the local record is
+            // worthless to the user either way, and a network call must not block
+            // deleting it.
+            let storage = nocturneStorage()
+            if let client = nocturneOAuthClient(),
+               let credentials = try? storage.credentials(forTenant: client.tenantKey) {
+                // Cancel any refresh first: it must not write the record back after
+                // the delete below.
+                client.invalidateSession()
+                Task { await client.revoke(credentials) }
+            }
+            self.nocturneURL = ""
+            self.nocturneSignedIn = false
+            defaults.removeObject(forKey: key("nocturneURL"))
+            deleteCredential(.nocturneCredentials)
+            deleteCredential(.nocturneClientId)
         default:
             // noop
             return
         }
+    }
+
+    // MARK: - Nocturne
+
+    /// Keychain-backed store for this source's Nocturne record.
+    private func nocturneStorage() -> NocturneKeychainCredentials {
+        NocturneKeychainCredentials(store: credentials, sourceId: sourceId)
+    }
+
+    /// The OAuth client for the configured tenant, or nil when the address is
+    /// missing or unusable.
+    private func nocturneOAuthClient() -> NocturneOAuthClient? {
+        guard let tenant = NocturneTenant.url(from: nocturneURL) else { return nil }
+        return NocturneOAuthClient(tenantURL: tenant, storage: nocturneStorage())
+    }
+
+    /// The token provider the `Nocturne` provider object is built with.
+    ///
+    /// `Sendable` is spelled out in the type because the provider is called from
+    /// async contexts (the connection test, and a fetch on a background task); a
+    /// bare existential would have to cross an actor boundary as non-Sendable.
+    func nocturneTokenProvider() -> (any NocturneTokenProvider & Sendable)? {
+        guard let client = nocturneOAuthClient() else { return nil }
+        return NocturneTokenSource(client: client, storage: nocturneStorage())
+    }
+
+    /// The stored grant for the configured tenant, when the user is signed in.
+    var nocturneCredentials: NocturneCredentials? {
+        guard let client = nocturneOAuthClient(),
+              let credentials = try? nocturneStorage().credentials(forTenant: client.tenantKey) else {
+            return nil
+        }
+        return credentials
+    }
+
+    private func refreshNocturneState() {
+        nocturneSignedIn = nocturneCredentials != nil
+    }
+
+    /// Starts a device authorization. The caller shows the code and then calls
+    /// `nocturneAwaitApproval`.
+    func nocturneSignIn() async throws -> NocturneDeviceAuthorization {
+        guard let client = nocturneOAuthClient() else { throw NocturneOAuthError.notConfigured }
+        return try await client.startDeviceAuthorization()
+    }
+
+    /// Polls until the user approves (or the code expires / is declined) and stores
+    /// the resulting credentials.
+    @discardableResult
+    func nocturneAwaitApproval(_ authorization: NocturneDeviceAuthorization) async throws -> NocturneCredentials {
+        guard let client = nocturneOAuthClient() else { throw NocturneOAuthError.notConfigured }
+        let credentials = try await client.pollForTokens(authorization)
+        refreshNocturneState()
+        return credentials
+    }
+
+    /// Sign out: revoke at the tenant (best effort) and always clear the record.
+    func nocturneSignOut() async {
+        let storage = nocturneStorage()
+        if let client = nocturneOAuthClient(),
+           let credentials = try? storage.credentials(forTenant: client.tenantKey) {
+            await client.signOut(credentials)
+        } else {
+            // No usable client (the address was cleared or edited): drop whatever
+            // is stored so the app stops believing it is signed in.
+            try? storage.deleteAllCredentials()
+        }
+        refreshNocturneState()
+    }
+
+    /// Proves the stored grant works end to end: builds the provider and runs its
+    /// verify-only check, which fetches a single reading and no history.
+    ///
+    /// Asking the token source for a token would not be a test at all — a stored
+    /// record inside its 60 s margin answers that from the keychain without a
+    /// request, so a revoked grant or a dead host would still show "Connection OK".
+    private func testNocturneSignIn() async -> ProviderIssueKind {
+        guard let tenant = NocturneTenant.url(from: nocturneURL),
+              let tokenProvider = nocturneTokenProvider() else {
+            return .configuration
+        }
+
+        let provider = Nocturne(
+            baseURL: tenant.absoluteString,
+            tokenProvider: tokenProvider,
+            aidEnabled: false
+        )
+        let verified = await provider.verifyCredentials()
+        // A dead grant also means the settings screen must stop saying "Signed in".
+        refreshNocturneState()
+        if verified { return .none }
+        return provider.issueKind == .none ? .transient : provider.issueKind
     }
 
     /// Runs the provider's credential check and returns the classified issue.
@@ -614,6 +759,16 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
     /// `issueKind` on failure; `.transient` is the safe fallback when one does
     /// not classify.
     func testCGMProvider() async -> ProviderIssueKind {
+        if self.cgmProvider == .nocturne {
+            // Nocturne has no username or password to hand the provider: proving
+            // the sign-in means asking the token provider for a working token,
+            // which refreshes the stored grant if it has expired. That is the
+            // whole check — no history fetch, which is what verify-only is for.
+            let kind = await self.testNocturneSignIn()
+            self.logger.dlog("testCGMProvider nocturne: \(kind.rawValue)", category: "settingsstore", level: .default)
+            return kind
+        }
+
         var provider: Provider
         self.logger.dlog("testCGMProvider: \(self.cgmProvider.presentable)", category: "settingsstore", level: .default)
         switch self.cgmProvider {
@@ -680,6 +835,34 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         defaults.set(false, forKey: "debugMode")
         load()
         return true
+    }
+}
+
+/// Tenant address handling shared by the settings store, the provider
+/// construction sites and the liveness probe.
+/// Stand-in token provider for a Nocturne source with no usable tenant address.
+/// Every call fails with `.notConfigured`, so the provider reports a configuration
+/// problem instead of pretending to fetch.
+struct UnconfiguredNocturneTokenProvider: NocturneTokenProvider {
+    func validAccessToken() async throws -> String {
+        throw NocturneOAuthError.notConfigured
+    }
+}
+
+enum NocturneTenant {
+    /// The tenant root for a user-typed address, or nil when it cannot be used.
+    /// http(s) only: unlike Nightscout there is no socket on the same string, so a
+    /// `ws://` address is a typo here rather than an alternative scheme.
+    static func url(from raw: String) -> URL? {
+        switch ProviderURL.validate(raw) {
+        case .success(let url):
+            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                return nil
+            }
+            return url
+        case .failure:
+            return nil
+        }
     }
 }
 

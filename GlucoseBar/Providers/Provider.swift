@@ -15,6 +15,7 @@ public enum CGMProvider: String, CaseIterable, Identifiable {
     case nightscout
     case dexcomshare
     case tandemsource
+    case nocturne
     public var id: String { self.rawValue }
     public var presentable: String {
         switch self {
@@ -28,6 +29,8 @@ public enum CGMProvider: String, CaseIterable, Identifiable {
             return String(localized: "Dexcom Share", comment: "The name for the Dexcom Share CGM data provider")
         case .tandemsource:
             return String(localized: "Tandem Source", comment: "The name for the Tandem Source CGM data provider")
+        case .nocturne:
+            return String(localized: "Nocturne", comment: "The name for the Nocturne CGM data provider")
         }
     }
 }

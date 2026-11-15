@@ -79,7 +79,10 @@ final class CredentialMigrationTests: XCTestCase {
         XCTAssertEqual(store.librePassword, "libre")
         XCTAssertEqual(store.tandemPassword, "tandem")
 
-        for field in CredentialField.allCases {
+        // Keychain-only fields have no legacy plaintext counterpart to migrate: they
+        // were introduced after credentials moved to the keychain, and their values
+        // are OAuth tokens that must never be mirrored to `UserDefaults`.
+        for field in CredentialField.allCases where !field.isKeychainOnly {
             XCTAssertNotNil(try credentials.secret(for: field, sourceId: id), "\(field.rawValue) should be in the keychain")
             XCTAssertNotNil(defaults.string(forKey: legacyKey(id, field)), "\(field.rawValue) should keep its plaintext fallback")
         }
