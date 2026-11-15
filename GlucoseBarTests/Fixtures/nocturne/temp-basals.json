@@ -1,0 +1,98 @@
+{
+  "data": [
+    {
+      "id": "01a1dc9a-532c-7d9b-a448-b0d729c8f6b8",
+      "startTimestamp": "2026-11-15T00:24:04.535Z",
+      "endTimestamp": "2026-11-15T00:54:04.535Z",
+      "startMills": 1794702244535,
+      "endMills": 1794704044535,
+      "utcOffset": 0,
+      "device": "AID-APP",
+      "app": "AID-APP",
+      "dataSource": "SOURCE-A",
+      "correlationId": "01a1dc9a-5329-73a1-ae2a-8e7f6aa6730d",
+      "legacyId": "TEMPBASAL-LEGACY",
+      "createdAt": "2026-11-15T00:27:43.82904Z",
+      "modifiedAt": "2026-11-15T00:27:43.82904Z",
+      "rate": 0.75,
+      "scheduledRate": null,
+      "percent": null,
+      "rateFromSchedule": false,
+      "origin": 0,
+      "originEvidence": 1,
+      "deviceId": null,
+      "patientDeviceId": null,
+      "pumpRecordId": null,
+      "syncIdentifier": null,
+      "apsSnapshotId": null,
+      "insulinContext": null,
+      "additionalProperties": {
+        "id": "06B37795-E38B-4161-9C5B-B86205CD1D14"
+      }
+    },
+    {
+      "id": "01a1dc7e-dbd1-7e2d-b967-af54ceafe496",
+      "startTimestamp": "2026-11-14T23:55:14.087Z",
+      "endTimestamp": "2026-11-15T00:24:14.087Z",
+      "startMills": 1794700514087,
+      "endMills": 1794702254087,
+      "utcOffset": 0,
+      "device": "AID-APP",
+      "app": "AID-APP",
+      "dataSource": "SOURCE-A",
+      "correlationId": "01a1dc7e-dbd1-7ee3-b51d-61a7b66610a7",
+      "legacyId": "TEMPBASAL-LEGACY",
+      "createdAt": "2026-11-14T23:57:43.80012Z",
+      "modifiedAt": "2026-11-15T00:27:43.988017Z",
+      "rate": 2,
+      "scheduledRate": null,
+      "percent": null,
+      "rateFromSchedule": false,
+      "origin": 0,
+      "originEvidence": 1,
+      "deviceId": null,
+      "patientDeviceId": null,
+      "pumpRecordId": null,
+      "syncIdentifier": null,
+      "apsSnapshotId": null,
+      "insulinContext": null,
+      "additionalProperties": {
+        "id": "A49A8D17-1CA3-4782-AE3D-07D9861EBC46"
+      }
+    },
+    {
+      "id": "01a1dc7a-3eff-7d6c-900a-dca71e09540c",
+      "startTimestamp": "2026-11-14T23:49:21.556Z",
+      "endTimestamp": "2026-11-14T23:55:21.556Z",
+      "startMills": 1794700161556,
+      "endMills": 1794700521556,
+      "utcOffset": 0,
+      "device": "AID-APP",
+      "app": "AID-APP",
+      "dataSource": "SOURCE-A",
+      "correlationId": "01a1dc7a-3efd-7649-b1b4-d8579eb8cb91",
+      "legacyId": "TEMPBASAL-LEGACY",
+      "createdAt": "2026-11-14T23:52:41.49809Z",
+      "modifiedAt": "2026-11-14T23:57:43.796116Z",
+      "rate": 0.7,
+      "scheduledRate": null,
+      "percent": null,
+      "rateFromSchedule": false,
+      "origin": 0,
+      "originEvidence": 2,
+      "deviceId": null,
+      "patientDeviceId": null,
+      "pumpRecordId": null,
+      "syncIdentifier": null,
+      "apsSnapshotId": "01a1dc7a-40f1-7e28-ba82-b0fb2504523c",
+      "insulinContext": null,
+      "additionalProperties": {
+        "id": "FF0218CD-2BE1-4E3B-A1CC-77B98CD314E7"
+      }
+    }
+  ],
+  "pagination": {
+    "limit": 3,
+    "offset": 0
+  }
+}
