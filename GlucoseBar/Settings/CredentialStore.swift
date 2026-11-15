@@ -27,7 +27,7 @@ enum CredentialField: String, CaseIterable, Sendable {
     /// Fields that live only in the keychain. They have no legacy `UserDefaults`
     /// counterpart because the values behind them are OAuth tokens, which must
     /// never be mirrored to plaintext the way the password fields were during the
-    /// migration. Migration and its test skip these.
+    /// migration: the legacy migration never reaches them and its test skips them.
     var isKeychainOnly: Bool {
         switch self {
         case .nocturneCredentials, .nocturneClientId:

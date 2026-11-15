@@ -610,8 +610,8 @@ final class SleepRecorder: @unchecked Sendable {
     }
 
     func record(_ seconds: TimeInterval) async throws {
-        lock.lock()
-        recorded.append(seconds)
-        lock.unlock()
+        // `withLock` rather than lock/unlock: taking a plain `NSLock` in an async
+        // function is unavailable in Swift 6 (and warns today).
+        lock.withLock { recorded.append(seconds) }
     }
 }
