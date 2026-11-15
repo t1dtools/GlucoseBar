@@ -28,6 +28,9 @@ enum NocturneOAuthError: LocalizedError, Equatable {
     case expired
     /// The grant is dead: sign in again. Never a transient failure.
     case refreshRejected
+    /// The user signed out while a refresh was still in flight. The refresh result
+    /// is discarded rather than written back.
+    case sessionEnded
     /// A token request came back with a server-declared error code.
     case declined(code: String?)
     /// Client registration failed with a status code.
@@ -48,6 +51,8 @@ enum NocturneOAuthError: LocalizedError, Equatable {
             return String(localized: "The sign-in code expired before it was approved. Start again.", comment: "Error when a Nocturne device code expires")
         case .refreshRejected:
             return String(localized: "Nocturne no longer accepts this sign-in. Sign in again to reconnect.", comment: "Error when Nocturne rejects a refresh token")
+        case .sessionEnded:
+            return String(localized: "Nocturne was signed out.", comment: "Error when a refresh finishes after the user signed out")
         case .declined:
             return String(localized: "Nocturne declined the sign-in request. Start again if that was a mistake.", comment: "Error when Nocturne declines the device grant")
         case .registrationFailed, .http:
@@ -64,7 +69,7 @@ enum NocturneOAuthError: LocalizedError, Equatable {
         switch self {
         case .notConfigured:
             return .configuration
-        case .expired, .refreshRejected, .declined:
+        case .expired, .refreshRejected, .sessionEnded, .declined:
             return .credentials
         case .registrationFailed(let status):
             return (400..<500).contains(status) ? .apiChange : .transient
@@ -82,7 +87,7 @@ enum NocturneOAuthError: LocalizedError, Equatable {
     /// stored credential record deleted; a 5xx or a timeout leaves it alone.
     var isDeadGrant: Bool {
         switch self {
-        case .refreshRejected, .expired:
+        case .refreshRejected, .expired, .sessionEnded:
             return true
         case .declined(let code):
             return code.map(Self.deadGrantCodes.contains) ?? false
@@ -125,6 +130,88 @@ struct NocturneDeviceAuthorization: Sendable, Equatable {
 
     func hasExpired(at date: Date = Date()) -> Bool {
         date >= expiresAt
+    }
+}
+
+// MARK: - Session lifecycle
+
+extension Notification.Name {
+    /// Posted when a stored grant is confirmed dead, so the settings UI can stop
+    /// claiming the user is signed in. The object is the tenant key.
+    static let nocturneSessionEnded = Notification.Name("GlucoseBar.nocturneSessionEnded")
+}
+
+/// Process-wide refresh coordination for one tenant.
+///
+/// The app builds a fresh `NocturneTokenSource` every time it constructs the
+/// provider, and another for Test Connection, so a guard on the source object
+/// cannot stop two of them from sending the same rotating refresh token — and the
+/// loser's `invalid_grant` would delete the record the winner just rotated. One
+/// in-flight refresh and one sign-out generation per tenant is the only scope
+/// that holds.
+///
+/// Also cancels in-flight work on sign-out and bumps a generation counter, so a
+/// refresh that lands afterwards is discarded instead of resurrecting the record.
+final class NocturneRefreshGate: @unchecked Sendable {
+
+    static let shared = NocturneRefreshGate()
+
+    private struct Entry {
+        let id: UUID
+        let task: Task<NocturneCredentials, Error>
+    }
+
+    private let lock = NSLock()
+    private var inFlight: [String: Entry] = [:]
+    private var generations: [String: Int] = [:]
+
+    /// Returns the running refresh for `key`, starting `makeTask` if there is
+    /// none. The returned id must be passed to `finish(_:id:)`.
+    func startOrJoin(
+        key: String,
+        makeTask: () -> Task<NocturneCredentials, Error>
+    ) -> (id: UUID, task: Task<NocturneCredentials, Error>) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = inFlight[key] {
+            return (existing.id, existing.task)
+        }
+        let entry = Entry(id: UUID(), task: makeTask())
+        inFlight[key] = entry
+        return (entry.id, entry.task)
+    }
+
+    func finish(key: String, id: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        // Only clear the entry this call owns: a newer refresh may already hold the
+        // slot.
+        if inFlight[key]?.id == id {
+            inFlight.removeValue(forKey: key)
+        }
+    }
+
+    /// The generation a refresh started in. Compared before persisting its result.
+    func generation(for key: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return generations[key, default: 0]
+    }
+
+    func isCurrent(key: String, generation: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return generations[key, default: 0] == generation
+    }
+
+    /// Sign-out: cancel anything in flight for this tenant and make every refresh
+    /// that started before now stale.
+    func endSession(for key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        generations[key, default: 0] += 1
+        inFlight[key]?.task.cancel()
+        inFlight.removeValue(forKey: key)
     }
 }
 
@@ -330,6 +417,17 @@ struct NocturneOAuthClient: Sendable {
     /// one in a single write; a rejected refresh is a dead grant, and only then
     /// is the stored record removed.
     func refresh(_ credentials: NocturneCredentials) async throws -> NocturneCredentials {
+        // One refresh per tenant across every token source in the process.
+        let generation = NocturneRefreshGate.shared.generation(for: tenantKey)
+        let (id, task) = NocturneRefreshGate.shared.startOrJoin(key: tenantKey) { [self] in
+            Task { try await performRefresh(credentials, generation: generation) }
+        }
+        defer { NocturneRefreshGate.shared.finish(key: tenantKey, id: id) }
+        return try await task.value
+    }
+
+    /// The network half of a refresh. Not called directly: `refresh` gates it.
+    private func performRefresh(_ credentials: NocturneCredentials, generation: Int) async throws -> NocturneCredentials {
         guard let refreshToken = credentials.refreshToken else {
             // No refresh token: the session cannot be extended without the user.
             throw NocturneOAuthError.refreshRejected
@@ -350,6 +448,13 @@ struct NocturneOAuthClient: Sendable {
                     refreshToken: payload.refreshToken,
                     expiresAt: expiryDate(for: payload)
                 )
+                // A sign-out that landed while this request was in flight wins:
+                // writing the rotated pair now would sign the user back in with a
+                // refresh token the tenant never revoked.
+                guard NocturneRefreshGate.shared.isCurrent(key: tenantKey, generation: generation) else {
+                    throw NocturneOAuthError.sessionEnded
+                }
+
                 do {
                     // One record, one write: new access token and the refresh
                     // token it replaced land together or not at all.
@@ -366,12 +471,18 @@ struct NocturneOAuthClient: Sendable {
                 throw NocturneOAuthError.invalidResponse("token refresh response")
             }
         } catch let error as NocturneOAuthError where error.isDeadGrant {
+            guard NocturneRefreshGate.shared.isCurrent(key: tenantKey, generation: generation) else {
+                // Signed out while this request was in flight: nothing to clear and
+                // nothing to report.
+                throw NocturneOAuthError.sessionEnded
+            }
             // Confirmed dead by the server, so the record is worthless now.
             do {
                 try storage.deleteCredentials(forTenant: tenantKey)
             } catch {
                 log("Could not clear the dead Nocturne credential record", level: .error)
             }
+            NotificationCenter.default.post(name: .nocturneSessionEnded, object: tenantKey)
             throw NocturneOAuthError.refreshRejected
         }
     }
@@ -411,8 +522,17 @@ struct NocturneOAuthClient: Sendable {
         }
     }
 
-    /// Sign-out: revoke best effort, then always clear the local record.
+    /// Ends the session before any network work: cancels a refresh that is in
+    /// flight so its result is discarded, and makes every earlier generation stale.
+    func invalidateSession() {
+        NocturneRefreshGate.shared.endSession(for: tenantKey)
+    }
+
+    /// Sign-out: revoke best effort, then always clear the local record. The
+    /// session is invalidated first, so a refresh that completes afterwards cannot
+    /// write the record back.
     func signOut(_ credentials: NocturneCredentials?) async {
+        invalidateSession()
         if let credentials {
             await revoke(credentials)
         }
@@ -631,12 +751,13 @@ private struct OAuthErrorPayload: Decodable {
 
 // MARK: - Token provider
 
-/// Hands out a valid access token, refreshing once when needed.
+/// Hands out a valid access token, refreshing when needed.
 ///
-/// Concurrent callers share a single refresh: the first one starts the task, the
-/// rest await it. Two racing refreshes would each rotate the refresh token and
-/// the loser's token would be immediately dead.
-final class NocturneTokenSource: NocturneTokenProvider, @unchecked Sendable {
+/// Concurrency is the refresh gate's job, not this object's: the app builds a new
+/// source every time it constructs the provider (and another for Test Connection),
+/// so an instance-level guard would not stop two sources from rotating the same
+/// refresh token.
+final class NocturneTokenSource: NocturneTokenProvider, NocturneForcingRefresh, @unchecked Sendable {
 
     private let client: NocturneOAuthClient
     private let storage: any NocturneCredentialStoring
@@ -645,7 +766,6 @@ final class NocturneTokenSource: NocturneTokenProvider, @unchecked Sendable {
 
     private let lock = NSLock()
     private var cached: NocturneCredentials?
-    private var inFlightRefresh: Task<NocturneCredentials, Error>?
 
     init(
         client: NocturneOAuthClient,
@@ -682,6 +802,17 @@ final class NocturneTokenSource: NocturneTokenProvider, @unchecked Sendable {
         return try await refreshOnce(base)
     }
 
+    /// Forces a refresh even when the cached token still looks valid.
+    ///
+    /// This is what the API client's 401 retry calls: our clock said the token was
+    /// good, the server disagreed, so the only useful retry is a rotated token.
+    func refreshedAccessToken() async throws -> String {
+        guard let base = snapshot() ?? (try? storage.credentials(forTenant: client.tenantKey)) else {
+            throw NocturneOAuthError.notConfigured
+        }
+        return try await refreshOnce(base).accessToken
+    }
+
     /// Forgets the in-memory copy, e.g. after signing out.
     func clearCache() {
         lock.lock()
@@ -689,50 +820,18 @@ final class NocturneTokenSource: NocturneTokenProvider, @unchecked Sendable {
         cached = nil
     }
 
-    // MARK: - Single-flight refresh
+    // MARK: - Refresh
 
     private func refreshOnce(_ base: NocturneCredentials) async throws -> NocturneCredentials {
-        let task = startOrJoinRefresh(base)
-
         do {
-            let refreshed = try await task.value
-            completeRefresh(refreshed)
+            let refreshed = try await client.refresh(base)
+            store(refreshed)
             return refreshed
         } catch {
-            abandonRefresh(error)
+            if (error as? NocturneOAuthError)?.isDeadGrant == true {
+                clearCache()
+            }
             throw error
-        }
-    }
-
-    /// Returns the in-flight refresh if there is one, otherwise starts it. Only
-    /// one Task can exist per token source, so concurrent callers cannot rotate
-    /// the refresh token twice.
-    private func startOrJoinRefresh(_ base: NocturneCredentials) -> Task<NocturneCredentials, Error> {
-        lock.lock()
-        defer { lock.unlock() }
-        if let inFlightRefresh {
-            return inFlightRefresh
-        }
-        let task = Task { [client, base] in
-            try await client.refresh(base)
-        }
-        inFlightRefresh = task
-        return task
-    }
-
-    private func completeRefresh(_ refreshed: NocturneCredentials) {
-        lock.lock()
-        defer { lock.unlock() }
-        cached = refreshed
-        inFlightRefresh = nil
-    }
-
-    private func abandonRefresh(_ error: Error) {
-        lock.lock()
-        defer { lock.unlock() }
-        inFlightRefresh = nil
-        if (error as? NocturneOAuthError)?.isDeadGrant == true {
-            cached = nil
         }
     }
 

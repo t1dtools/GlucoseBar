@@ -239,6 +239,16 @@ struct NocturneKeychainCredentials: NocturneCredentialStoring {
     }
 
     func deleteCredentials(forTenant tenantURL: String) throws {
+        // Tenant-checked like the read above: a sign-out for one tenant must not
+        // remove another tenant's record.
+        guard let record = try decode(NocturneCredentialRecord.self, field: .nocturneCredentials),
+              record.tenantURL == tenantURL else {
+            return
+        }
+        try store.deleteSecret(for: .nocturneCredentials, sourceId: sourceId)
+    }
+
+    func deleteAllCredentials() throws {
         try store.deleteSecret(for: .nocturneCredentials, sourceId: sourceId)
     }
 

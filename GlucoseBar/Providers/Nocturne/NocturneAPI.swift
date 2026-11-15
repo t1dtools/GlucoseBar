@@ -258,7 +258,8 @@ struct NocturneAPIClient: Sendable {
             }
         }
         // No forcing capability: ask again, which refreshes only if the token has
-        // expired. See `NocturneForcingRefresh` for the follow-up.
+        // expired by our clock. `NocturneTokenSource` does implement the capability,
+        // so the app takes the branch above.
         return try await accessToken()
     }
 
@@ -266,7 +267,7 @@ struct NocturneAPIClient: Sendable {
         switch error {
         case .notConfigured:
             return .notConfigured
-        case .refreshRejected, .declined, .expired:
+        case .refreshRejected, .declined, .expired, .sessionEnded:
             return .unauthorized
         case .transport(let detail):
             return .transport(detail)
