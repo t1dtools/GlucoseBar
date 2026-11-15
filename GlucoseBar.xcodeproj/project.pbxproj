@@ -103,6 +103,14 @@
 		83F888412B1A888000A50E74 /* LibreLinkUp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83F888402B1A888000A50E74 /* LibreLinkUp.swift */; };
 		AA000001DEBUGLOGGER00001A /* DebugLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000001DEBUGLOGGER00001B /* DebugLogger.swift */; };
 		AA000002DEBUGSETTINGS001A /* DebugSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002DEBUGSETTINGS001B /* DebugSettingsView.swift */; };
+		83A0C0112F0000010000A111 /* NocturneModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A0C0012F0000010000A101 /* NocturneModels.swift */; };
+		83A0C0122F0000010000A112 /* NocturneAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A0C0022F0000010000A102 /* NocturneAPI.swift */; };
+		83A0C0132F0000010000A113 /* NocturneOAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A0C0032F0000010000A103 /* NocturneOAuth.swift */; };
+		83A0C0142F0000010000A114 /* NocturneMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A0C0042F0000010000A104 /* NocturneMapping.swift */; };
+		83A0C0152F0000010000A115 /* NocturneProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A0C0052F0000010000A105 /* NocturneProvider.swift */; };
+		83A0C0162F0000010000A116 /* NocturneOAuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A0C0062F0000010000A106 /* NocturneOAuthTests.swift */; };
+		83A0C0172F0000010000A117 /* NocturneDecodingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A0C0072F0000010000A107 /* NocturneDecodingTests.swift */; };
+		83A0C0182F0000010000A118 /* nocturne in Resources */ = {isa = PBXBuildFile; fileRef = 83A0C0092F0000010000A109 /* nocturne */; };
 		F980A384747E421CBF8C88147BC961E2 /* ActiveInsulinChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BB04858EDB645A1B421F8A5C9A07830 /* ActiveInsulinChart.swift */; };
 /* End PBXBuildFile section */
 
@@ -215,6 +223,14 @@
 		8FFFE5B8105447ABAF90DDABC042A54F /* CarbsOnBoardChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarbsOnBoardChart.swift; sourceTree = "<group>"; };
 		AA000001DEBUGLOGGER00001B /* DebugLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogger.swift; sourceTree = "<group>"; };
 		AA000002DEBUGSETTINGS001B /* DebugSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSettingsView.swift; sourceTree = "<group>"; };
+		83A0C0012F0000010000A101 /* NocturneModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NocturneModels.swift; sourceTree = "<group>"; };
+		83A0C0022F0000010000A102 /* NocturneAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NocturneAPI.swift; sourceTree = "<group>"; };
+		83A0C0032F0000010000A103 /* NocturneOAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NocturneOAuth.swift; sourceTree = "<group>"; };
+		83A0C0042F0000010000A104 /* NocturneMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NocturneMapping.swift; sourceTree = "<group>"; };
+		83A0C0052F0000010000A105 /* NocturneProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NocturneProvider.swift; sourceTree = "<group>"; };
+		83A0C0062F0000010000A106 /* NocturneOAuthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NocturneOAuthTests.swift; sourceTree = "<group>"; };
+		83A0C0072F0000010000A107 /* NocturneDecodingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NocturneDecodingTests.swift; sourceTree = "<group>"; };
+		83A0C0092F0000010000A109 /* nocturne */ = {isa = PBXFileReference; lastKnownFileType = folder; path = nocturne; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -249,6 +265,7 @@
 		8317C0092F0000010000C009 /* GlucoseBarTests */ = {
 			isa = PBXGroup;
 			children = (
+				83A0C0082F0000010000A108 /* Fixtures */,
 				8317C0102F0000010000C010 /* ProviderURLTests.swift */,
 				8317C0112F0000010000C011 /* SettingsIdentityTests.swift */,
 				8317C0122F0000010000C012 /* SettingsStoreTests.swift */,
@@ -258,13 +275,36 @@
 				8317C0162F0000010000C016 /* CredentialMigrationTests.swift */,
 				8317C0172F0000010000C017 /* KeychainStoreIntegrationTests.swift */,
 				8317C0182F0000010000C018 /* SymbolNameTests.swift */,
+				83A0C0062F0000010000A106 /* NocturneOAuthTests.swift */,
+				83A0C0072F0000010000A107 /* NocturneDecodingTests.swift */,
 			);
 			path = GlucoseBarTests;
+			sourceTree = "<group>";
+		};
+		83A0C0002F0000010000A100 /* Nocturne */ = {
+			isa = PBXGroup;
+			children = (
+				83A0C0012F0000010000A101 /* NocturneModels.swift */,
+				83A0C0022F0000010000A102 /* NocturneAPI.swift */,
+				83A0C0032F0000010000A103 /* NocturneOAuth.swift */,
+				83A0C0042F0000010000A104 /* NocturneMapping.swift */,
+				83A0C0052F0000010000A105 /* NocturneProvider.swift */,
+			);
+			path = Nocturne;
+			sourceTree = "<group>";
+		};
+		83A0C0082F0000010000A108 /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				83A0C0092F0000010000A109 /* nocturne */,
+			);
+			path = Fixtures;
 			sourceTree = "<group>";
 		};
 		834621252ADDAC930024048E /* Providers */ = {
 			isa = PBXGroup;
 			children = (
+				83A0C0002F0000010000A100 /* Nocturne */,
 				83DEAD0026DEAD0000000000 /* TandemSource */,
 				83F8883F2B1A86BA00A50E74 /* LibreLinkUp */,
 				830C4D032B0166E0000A0E87 /* DexcomShare */,
@@ -580,6 +620,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				83A0C0182F0000010000A118 /* nocturne in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -611,6 +652,8 @@
 				8317C0262F0000010000C026 /* CredentialMigrationTests.swift in Sources */,
 				8317C0272F0000010000C027 /* KeychainStoreIntegrationTests.swift in Sources */,
 				8317C0282F0000010000C028 /* SymbolNameTests.swift in Sources */,
+				83A0C0162F0000010000A116 /* NocturneOAuthTests.swift in Sources */,
+				83A0C0172F0000010000A117 /* NocturneDecodingTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -698,6 +741,11 @@
 				83BB00032B00000300000000 /* BasalRateSettingsView.swift in Sources */,
 				F980A384747E421CBF8C88147BC961E2 /* ActiveInsulinChart.swift in Sources */,
 				18E4CD34883445058444523A0B9C62D9 /* CarbsOnBoardChart.swift in Sources */,
+				83A0C0112F0000010000A111 /* NocturneModels.swift in Sources */,
+				83A0C0122F0000010000A112 /* NocturneAPI.swift in Sources */,
+				83A0C0132F0000010000A113 /* NocturneOAuth.swift in Sources */,
+				83A0C0142F0000010000A114 /* NocturneMapping.swift in Sources */,
+				83A0C0152F0000010000A115 /* NocturneProvider.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

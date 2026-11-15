@@ -123,6 +123,126 @@ struct CGMSettingsView: View {
         }
     }
 
+    struct NocturneView: View {
+        @EnvironmentObject var s: SettingsStore
+        @EnvironmentObject var g: Glucose
+
+        @State private var authorization: NocturneDeviceAuthorization?
+        @State private var isStarting = false
+        @State private var isWaiting = false
+        @State private var signInError: String?
+        @State private var signInTask: Task<Void, Never>?
+
+        var body: some View {
+            VStack {
+                HStack {
+                    Text("Tenant URL").frame(width: 130, alignment: .leading)
+                    Spacer()
+                    TextField("", text: $s.nocturneURL)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                        .disabled(isStarting || isWaiting)
+                }
+                HStack {
+                    Text("The address of your own Nocturne tenant, e.g. https://dev.example.com — no path.", comment: "Footnote under the Nocturne tenant URL field").font(.footnote)
+                    Spacer()
+                }
+
+                if s.nocturneSignedIn {
+                    HStack {
+                        Text("Signed in", comment: "Nocturne settings: the sign-in is approved and stored").font(.footnote).foregroundColor(.green)
+                        Spacer()
+                        Button("Sign out") {
+                            Task { @MainActor in
+                                await s.nocturneSignOut()
+                                g.reset(s)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                } else if let authorization {
+                    VStack(spacing: 8) {
+                        Text(authorization.userCode)
+                            .font(.system(size: 28, weight: .semibold, design: .monospaced))
+                            .textSelection(.enabled)
+                        Text("Enter this code in Nocturne to approve GlucoseBar.", comment: "Instruction for the Nocturne device code").font(.footnote)
+                        HStack(spacing: 12) {
+                            Button("Open Nocturne to approve") {
+                                NSWorkspace.shared.open(authorization.approvalURL)
+                            }
+                            if isWaiting {
+                                HStack(spacing: 4) {
+                                    ProgressView().controlSize(.small)
+                                    Text("Waiting for approval", comment: "Nocturne settings: polling the tenant for approval").font(.footnote)
+                                }
+                            }
+                            Spacer()
+                            Button("Cancel") { cancelSignIn() }
+                        }
+                        if let signInError {
+                            HStack {
+                                Text(signInError).font(.footnote).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                } else {
+                    HStack {
+                        Spacer()
+                        Button(isStarting ? "Signing in…" : "Sign in") { startSignIn() }
+                            .disabled(isStarting || s.nocturneURL.isEmpty)
+                    }
+                    .padding(.top, 6)
+                    if let signInError {
+                        HStack {
+                            Text(signInError).font(.footnote).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Starts the device grant and keeps polling until the user approves it.
+        /// The code is shown here as soon as the tenant issues it, so the user is
+        /// never waiting on a blank screen.
+        private func startSignIn() {
+            signInError = nil
+            authorization = nil
+            isStarting = true
+            isWaiting = false
+            signInTask?.cancel()
+            signInTask = Task { @MainActor in
+                do {
+                    let started = try await s.nocturneSignIn()
+                    authorization = started
+                    isStarting = false
+                    isWaiting = true
+                    _ = try await s.nocturneAwaitApproval(started)
+                    authorization = nil
+                    isWaiting = false
+                    g.reset(s)
+                } catch is CancellationError {
+                    isStarting = false
+                    isWaiting = false
+                } catch {
+                    isStarting = false
+                    isWaiting = false
+                    authorization = nil
+                    signInError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                }
+            }
+        }
+
+        private func cancelSignIn() {
+            signInTask?.cancel()
+            signInTask = nil
+            authorization = nil
+            isStarting = false
+            isWaiting = false
+        }
+    }
+
     struct Validation: View {
         @EnvironmentObject var s: SettingsStore
         @EnvironmentObject var g: Glucose
@@ -162,6 +282,21 @@ struct CGMSettingsView: View {
         private func validateFields() -> Bool {
             settingsSaveError = nil
 
+            if s.cgmProvider == .nocturne {
+                switch ProviderURL.validate(s.nocturneURL) {
+                case .success(let url):
+                    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                        settingsSaveError = String(localized: "The tenant URL must start with http:// or https://", comment: "Validation message for a Nocturne tenant URL that is missing a supported scheme")
+                        return false
+                    }
+                    s.nocturneURL = url.absoluteString
+                case .failure(let invalid):
+                    settingsSaveError = invalid.message
+                    return false
+                }
+                return true
+            }
+
             guard s.cgmProvider == .nightscout else { return true }
 
             switch ProviderURL.validate(s.nsURL) {
@@ -190,7 +325,7 @@ struct CGMSettingsView: View {
                         isDeletingCGMProvider = true
                     }) {
                         Image(systemName: "trash.fill").foregroundColor(.red)
-                    }.disabled(isValidating || ![.nightscout, .dexcomshare, .tandemsource].contains(s.cgmProvider)).help("Delete data for \(s.cgmProvider.presentable)?").confirmationDialog(
+                    }.disabled(isValidating || ![.nightscout, .dexcomshare, .tandemsource, .nocturne].contains(s.cgmProvider)).help("Delete data for \(s.cgmProvider.presentable)?").confirmationDialog(
                         "Are you sure you want to remove data for \(s.cgmProvider.presentable)?",
                         isPresented: $isDeletingCGMProvider
                     ) {
@@ -320,6 +455,10 @@ struct CGMSettingsView: View {
 
                             if s.cgmProvider == .tandemsource {
                                 TandemSourceView().padding()
+                            }
+
+                            if s.cgmProvider == .nocturne {
+                                NocturneView().padding()
                             }
                         }.padding(.horizontal).padding(.bottom)
 

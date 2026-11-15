@@ -70,7 +70,7 @@ struct AidSettingsView: View {
                         .font(.footnote)
                 }.padding(.horizontal)
             } else {
-                if s.cgmProvider == .nightscout {
+                if s.cgmProvider == .nightscout || s.cgmProvider == .nocturne {
                     VStack {
                         Text("Supported AIDs are AAPS, Loop, OpenAPS, and Trio.").font(.footnote)
                         Text("Not seeing your AID? Open an issue on GitHub.").font(.footnote)
@@ -88,7 +88,7 @@ struct AidSettingsView: View {
                     }.padding(.horizontal)
                 }
 
-                if s.cgmProvider != .nightscout && s.cgmProvider != .tandemsource {
+                if s.cgmProvider != .nightscout && s.cgmProvider != .tandemsource && s.cgmProvider != .nocturne {
                     VStack {
                         Text("Auto-detect requires a Nightscout or Tandem Source CGM provider. No AID data will be available with the current provider.").font(.footnote).foregroundColor(.orange)
                     }.padding(.horizontal)
@@ -101,7 +101,7 @@ struct AidSettingsView: View {
     func detectedAIDView() -> some View {
         let aid = g.provider.GlucoseSourceExtras.aid
         if aid == .null {
-            if s.aidEnableAID && s.cgmProvider != .nightscout && s.cgmProvider != .tandemsource {
+            if s.aidEnableAID && s.cgmProvider != .nightscout && s.cgmProvider != .tandemsource && s.cgmProvider != .nocturne {
                 VStack {
                     Text("Auto-detect requires a Nightscout or Tandem Source CGM provider.")
                         .foregroundColor(.orange)

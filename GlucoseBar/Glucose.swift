@@ -125,6 +125,24 @@ class Glucose: ObservableObject, Sendable {
             }
     }
 
+    /// Builds the Nocturne provider against the source's OAuth record. A source
+    /// with no usable tenant address still gets a provider object, one whose every
+    /// token request fails `.notConfigured`, so the UI reports a configuration
+    /// problem rather than pretending to fetch from somewhere.
+    private func makeNocturneProvider(_ settings: SettingsStore) -> Provider {
+        let tokenProvider = settings.nocturneTokenProvider() ?? UnconfiguredNocturneTokenProvider()
+        let provider = Nocturne(
+            baseURL: settings.nocturneURL,
+            tokenProvider: tokenProvider,
+            aidEnabled: settings.aidEnableAID
+        )
+        // The skeleton provider leaves `type` at `.null` until the provider unit
+        // gives it its own behaviour; setting it here keeps `Glucose` from
+        // rebuilding the provider on every settings change.
+        provider.type = .nocturne
+        return provider
+    }
+
     func reset(_ settings: SettingsStore) {
 
         self.error = ""
@@ -149,6 +167,8 @@ class Glucose: ObservableObject, Sendable {
                 tandem.selectedPumpAssignmentIdOverride = settings.tandemPumpAssignmentId
             }
             provider = tandem
+        case .nocturne:
+            provider = makeNocturneProvider(settings)
         default:
             provider = Simulator("defaulted")
         }
@@ -200,6 +220,10 @@ class Glucose: ObservableObject, Sendable {
         case .tandemsource:
             let endpoints = TandemEndpoints(region: settings.tandemRegion, vcrBase: VCRProxy.tandem(account: settings.tandemEmail))
             vs.providerURL = endpoints.sourceURL
+        case .nocturne:
+            // The liveness probe is a HEAD request against the tenant root: the
+            // same host the v4 endpoints live on.
+            vs.providerURL = NocturneTenant.url(from: settings.nocturneURL)
         default:
             vs.providerURL = nil
         }
@@ -222,6 +246,8 @@ class Glucose: ObservableObject, Sendable {
                     tandem.selectedPumpAssignmentIdOverride = settings.tandemPumpAssignmentId
                 }
                 self.provider = tandem
+            case .nocturne:
+                self.provider = makeNocturneProvider(settings)
             default:
                 self.plog("Unknown provider. Please add in setSettings in Glucose.swift", level: .error)
             }

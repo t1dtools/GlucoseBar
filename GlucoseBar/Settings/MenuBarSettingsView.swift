@@ -50,7 +50,7 @@ struct MenuBarSettingsView: View {
         self.menuBarItemsInverse.removeAll()
         let currentTypes: Set<MenuBarItem> = Set(self.menuBarItems.map { $0.type })
         for p in MenuBarItem.allCases where p != .separator {
-            let hasAIDData = (s.cgmProvider == .nightscout && s.aidEnableIntegration)
+            let hasAIDData = ((s.cgmProvider == .nightscout || s.cgmProvider == .nocturne) && s.aidEnableIntegration)
                 || s.cgmProvider == .tandemsource
                 || g.provider.GlucoseSourceExtras.aid != .null
 

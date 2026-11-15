@@ -15,6 +15,27 @@ enum CredentialField: String, CaseIterable, Sendable {
     case dexcomPassword = "dxPassword"
     case librePassword = "librePassword"
     case tandemPassword = "tandemPassword"
+    /// The whole Nocturne OAuth record (tenant, client id, access token, rotating
+    /// refresh token, expiry) as one JSON value. One field on purpose: a refresh
+    /// rotates both tokens, and two separate writes could be interrupted between
+    /// them, leaving a pair that never authenticates again.
+    case nocturneCredentials = "nocturneCredentials"
+    /// The anonymous OAuth client registered against the tenant. Kept apart from
+    /// the tokens so signing out and back in does not register a second client.
+    case nocturneClientId = "nocturneClientId"
+
+    /// Fields that live only in the keychain. They have no legacy `UserDefaults`
+    /// counterpart because the values behind them are OAuth tokens, which must
+    /// never be mirrored to plaintext the way the password fields were during the
+    /// migration. Migration and its test skip these.
+    var isKeychainOnly: Bool {
+        switch self {
+        case .nocturneCredentials, .nocturneClientId:
+            return true
+        case .nightscoutToken, .dexcomPassword, .librePassword, .tandemPassword:
+            return false
+        }
+    }
 
     /// For diagnostics and error messages only — never the value.
     var label: String {
@@ -27,6 +48,10 @@ enum CredentialField: String, CaseIterable, Sendable {
             return String(localized: "LibreLinkUp password", comment: "Name of a stored credential, used in diagnostics and error messages")
         case .tandemPassword:
             return String(localized: "Tandem Source password", comment: "Name of a stored credential, used in diagnostics and error messages")
+        case .nocturneCredentials:
+            return String(localized: "Nocturne sign-in", comment: "Name of a stored credential, used in diagnostics and error messages")
+        case .nocturneClientId:
+            return String(localized: "Nocturne client registration", comment: "Name of a stored credential, used in diagnostics and error messages")
         }
     }
 }
@@ -135,4 +160,108 @@ final class InMemoryCredentialStore: CredentialStoring, @unchecked Sendable {
     }
 
     var activeStoreDescription: String { "in-memory (tests)" }
+}
+
+// MARK: - Nocturne
+
+/// The Nocturne OAuth record exactly as it is stored.
+///
+/// A local mirror of `NocturneCredentials` so the wire-facing model keeps only
+/// `Sendable`/`Equatable` and this file owns the on-disk shape. The two tokens
+/// share one JSON value, which is what makes a rotation one keychain write.
+struct NocturneCredentialRecord: Codable, Equatable, Sendable {
+    var tenantURL: String
+    var clientId: String
+    var accessToken: String
+    var refreshToken: String?
+    var expiresAt: Date
+
+    init(_ credentials: NocturneCredentials) {
+        self.tenantURL = credentials.tenantURL
+        self.clientId = credentials.clientId
+        self.accessToken = credentials.accessToken
+        self.refreshToken = credentials.refreshToken
+        self.expiresAt = credentials.expiresAt
+    }
+
+    var credentials: NocturneCredentials {
+        NocturneCredentials(
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            expiresAt: expiresAt,
+            clientId: clientId,
+            tenantURL: tenantURL
+        )
+    }
+}
+
+/// The registration half, kept after sign-out so the same client is reused.
+struct NocturneClientRecord: Codable, Equatable, Sendable {
+    var tenantURL: String
+    var clientId: String
+}
+
+/// The `NocturneCredentialStoring` the app runs with: this source's Keychain
+/// items, through the same `CredentialStoring` every other provider uses.
+///
+/// Reads are tenant-checked. A record written for one tenant never answers for
+/// another, so editing the tenant URL in Settings starts a clean sign-in instead
+/// of silently authenticating the old host.
+struct NocturneKeychainCredentials: NocturneCredentialStoring {
+    private let store: any CredentialStoring
+    private let sourceId: UUID
+
+    init(store: any CredentialStoring, sourceId: UUID) {
+        self.store = store
+        self.sourceId = sourceId
+    }
+
+    func registration(forTenant tenantURL: String) throws -> NocturneClientRegistration? {
+        guard let record = try decode(NocturneClientRecord.self, field: .nocturneClientId),
+              record.tenantURL == tenantURL else { return nil }
+        return NocturneClientRegistration(tenantURL: record.tenantURL, clientId: record.clientId)
+    }
+
+    func saveRegistration(_ registration: NocturneClientRegistration) throws {
+        let record = NocturneClientRecord(tenantURL: registration.tenantURL, clientId: registration.clientId)
+        try store.setSecret(try Self.encode(record), for: .nocturneClientId, sourceId: sourceId)
+    }
+
+    func credentials(forTenant tenantURL: String) throws -> NocturneCredentials? {
+        guard let record = try decode(NocturneCredentialRecord.self, field: .nocturneCredentials),
+              record.tenantURL == tenantURL else { return nil }
+        return record.credentials
+    }
+
+    func saveCredentials(_ credentials: NocturneCredentials) throws {
+        let record = NocturneCredentialRecord(credentials)
+        try store.setSecret(try Self.encode(record), for: .nocturneCredentials, sourceId: sourceId)
+    }
+
+    func deleteCredentials(forTenant tenantURL: String) throws {
+        try store.deleteSecret(for: .nocturneCredentials, sourceId: sourceId)
+    }
+
+    // MARK: - Coding
+
+    /// An unreadable stored value is treated as "no credential" rather than as an
+    /// error: a record written by an older build must not wedge sign-in.
+    private func decode<T: Decodable>(_ type: T.Type, field: CredentialField) throws -> T? {
+        guard let raw = try store.secret(for: field, sourceId: sourceId), !raw.isEmpty else { return nil }
+        guard let data = raw.data(using: .utf8) else { return nil }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(type, from: data)
+    }
+
+    private static func encode<T: Encodable>(_ value: T) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(value)
+        guard let string = String(data: data, encoding: .utf8) else {
+            throw CredentialStoreError.verificationFailed
+        }
+        return string
+    }
 }
