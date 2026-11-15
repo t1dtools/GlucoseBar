@@ -131,3 +131,250 @@ struct NocturneURLSessionTransport: NocturneHTTPTransport {
         return NocturneHTTPResponse(status: http.statusCode, data: data)
     }
 }
+// MARK: - v4 read models
+
+/// The paginated envelope every v4 list endpoint returns.
+///
+/// `pagination` carries `limit` and `offset` only — there is no `total` on the
+/// wire, so callers that need a count must keep fetching pages.
+struct NocturnePage<Element: Decodable & Sendable>: Decodable, Sendable {
+    let data: [Element]
+    let pagination: NocturnePagination?
+}
+
+struct NocturnePagination: Decodable, Sendable, Equatable {
+    let limit: Int?
+    let offset: Int?
+}
+
+/// Epoch-millisecond and ISO-8601 timestamps as the v4 API emits them.
+///
+/// `mills` is epoch milliseconds and is the reliable field; the ISO string is the
+/// fallback, because every record we read carries `mills` but a hand-written
+/// record might not.
+enum NocturneTimestamp {
+    static func date(millis: Int?, iso: String?) -> Date? {
+        if let millis {
+            return Date(timeIntervalSince1970: Double(millis) / 1000)
+        }
+        return parse(iso)
+    }
+
+    static func parse(_ iso: String?) -> Date? {
+        guard let iso, !iso.isEmpty else { return nil }
+        // Handles fractional seconds of any length ("…:04.59Z", "…:10.8Z") as
+        // well as none.
+        return try? Date(iso, strategy: .iso8601)
+    }
+
+    /// RFC 3339 in UTC, second precision, which is what the `from`/`to` query
+    /// parameters accept.
+    static func queryString(_ date: Date) -> String {
+        date.formatted(.iso8601)
+    }
+}
+
+/// The trend arrow, as the wire spells it. Decoding is case-insensitive and
+/// space-insensitive so `"Flat"`, `"flat"` and `"NOT COMPUTABLE"` all resolve;
+/// anything unrecognized is `nil` rather than a crash or a wrong arrow.
+enum NocturneTrend: String, CaseIterable, Sendable {
+    case doubleUp = "DoubleUp"
+    case singleUp = "SingleUp"
+    case fortyFiveUp = "FortyFiveUp"
+    case flat = "Flat"
+    case fortyFiveDown = "FortyFiveDown"
+    case singleDown = "SingleDown"
+    case doubleDown = "DoubleDown"
+    case notComputable = "NotComputable"
+    case rateOutOfRange = "RateOutOfRange"
+
+    init?(wire: String?) {
+        guard let wire else { return nil }
+        let normalized = wire.lowercased().replacingOccurrences(of: " ", with: "")
+        guard let match = Self.allCases.first(where: { $0.rawValue.lowercased() == normalized }) else {
+            return nil
+        }
+        self = match
+    }
+}
+
+/// One predicted curve. `predicted*Json` arrives as a *string* holding a bare
+/// JSON array of mg/dL integers; objects with a `value` field are tolerated in
+/// case that shape ever appears.
+struct NocturneForecast: Sendable, Equatable {
+    let values: [Int]
+    let start: Date?
+
+    init?(jsonString: String?, start: Date?) {
+        guard let jsonString,
+              let data = jsonString.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([Double].self, from: data),
+              !decoded.isEmpty else {
+            return nil
+        }
+        self.values = decoded.map { Int($0.rounded()) }
+        self.start = start
+    }
+
+    init?(values: [Int], start: Date?) {
+        guard !values.isEmpty else { return nil }
+        self.values = values
+        self.start = start
+    }
+}
+
+/// `GET /api/v4/glucose/sensor`.
+struct SensorGlucose: Decodable, Sendable, Equatable {
+    let id: String?
+    let mgdl: Int?
+    let mmol: Double?
+    /// Both `direction` and `trend` are on the wire and carry the same string.
+    let direction: String?
+    let trend: String?
+    let trendRate: Double?
+    let delta: Double?
+    let timestamp: String?
+    let mills: Int?
+    let utcOffset: Int?
+
+    var date: Date? { NocturneTimestamp.date(millis: mills, iso: timestamp) }
+
+    /// mg/dL, from `mgdl` or converted from `mmol` when only that is present.
+    var glucoseMgdl: Double? {
+        if let mgdl { return Double(mgdl) }
+        if let mmol { return mmol * 18.0182 }
+        return nil
+    }
+
+    var parsedTrend: NocturneTrend? { NocturneTrend(wire: direction ?? trend) }
+}
+
+/// `GET /api/v4/device-status/aps`.
+struct ApsSnapshot: Decodable, Sendable, Equatable {
+    let id: String?
+    let aidAlgorithm: String?
+    let aidVersion: String?
+    let iob: Double?
+    let basalIob: Double?
+    let bolusIob: Double?
+    let cob: Double?
+    let currentBg: Int?
+    let eventualBg: Int?
+    let targetBg: Int?
+    let recommendedBolus: Double?
+    let sensitivityRatio: Double?
+    let enacted: Bool?
+    let enactedRate: Double?
+    let enactedDuration: Int?
+    let enactedBolusVolume: Double?
+    let predictedStartTimestamp: String?
+    let predictedStartMills: Int?
+    /// JSON-encoded arrays of mg/dL, held as strings on the wire.
+    let predictedDefaultJson: String?
+    let predictedIobJson: String?
+    let predictedZtJson: String?
+    let predictedCobJson: String?
+    let predictedUamJson: String?
+
+    var predictedStart: Date? {
+        NocturneTimestamp.date(millis: predictedStartMills, iso: predictedStartTimestamp)
+    }
+
+    var predictedDefault: NocturneForecast? { NocturneForecast(jsonString: predictedDefaultJson, start: predictedStart) }
+    var predictedIob: NocturneForecast? { NocturneForecast(jsonString: predictedIobJson, start: predictedStart) }
+    var predictedZt: NocturneForecast? { NocturneForecast(jsonString: predictedZtJson, start: predictedStart) }
+    var predictedCob: NocturneForecast? { NocturneForecast(jsonString: predictedCobJson, start: predictedStart) }
+    var predictedUam: NocturneForecast? { NocturneForecast(jsonString: predictedUamJson, start: predictedStart) }
+}
+
+/// `GET /api/v4/device-status/pump`.
+///
+/// Note there is no basal rate here: the snapshot carries reservoir, battery and
+/// pump state, and the running basal is on `GET /api/v4/insulin/temp-basals`.
+struct PumpSnapshot: Decodable, Sendable, Equatable {
+    let id: String?
+    let reservoir: Double?
+    let batteryPercent: Int?
+    let bolusing: Bool?
+    let suspended: Bool?
+    let pumpStatus: String?
+    let clock: String?
+    let timestamp: String?
+    let mills: Int?
+
+    var date: Date? { NocturneTimestamp.date(millis: mills, iso: timestamp) }
+    var clockDate: Date? { NocturneTimestamp.parse(clock) }
+}
+
+/// `GET /api/v4/insulin/boluses`.
+struct Bolus: Decodable, Sendable, Equatable {
+    let id: String?
+    let insulin: Double?
+    let programmed: Double?
+    let delivered: Double?
+    let bolusType: String?
+    let automatic: Bool?
+    let kind: String?
+    let duration: Int?
+    let timestamp: String?
+    let mills: Int?
+    let utcOffset: Int?
+
+    var date: Date? { NocturneTimestamp.date(millis: mills, iso: timestamp) }
+
+    /// The amount to chart: `insulin` is the one populated on every record seen;
+    /// `delivered`/`programmed` are the fallbacks for records that carry those.
+    var deliveredInsulin: Double? {
+        delivered ?? insulin ?? programmed
+    }
+}
+
+/// `GET /api/v4/insulin/temp-basals`.
+struct TempBasal: Decodable, Sendable, Equatable {
+    let id: String?
+    let rate: Double?
+    let scheduledRate: Double?
+    let percent: Double?
+    let rateFromSchedule: Bool?
+    /// Numeric enum on the wire (0 for a device-set rate in the observed data).
+    let origin: Int?
+    let originEvidence: Int?
+    let startTimestamp: String?
+    let endTimestamp: String?
+    let startMills: Int?
+    let endMills: Int?
+    let utcOffset: Int?
+
+    var startDate: Date? { NocturneTimestamp.date(millis: startMills, iso: startTimestamp) }
+    var endDate: Date? { NocturneTimestamp.date(millis: endMills, iso: endTimestamp) }
+
+    var duration: TimeInterval? {
+        guard let startDate, let endDate else { return nil }
+        return endDate.timeIntervalSince(startDate)
+    }
+}
+
+/// `GET /api/v4/nutrition/carbs`.
+///
+/// The path is `/nutrition/carbs`, not `/nutrition` — the bare path is a 404 on
+/// the live instance.
+struct CarbIntake: Decodable, Sendable, Equatable {
+    let id: String?
+    let carbs: Double?
+    let absorptionTime: Double?
+    let timestamp: String?
+    let mills: Int?
+    let utcOffset: Int?
+
+    var date: Date? { NocturneTimestamp.date(millis: mills, iso: timestamp) }
+}
+
+/// Optional capability of a token provider: force a refresh even though the
+/// cached access token has not expired yet, for the 401-retry path.
+///
+/// `NocturneTokenSource` does not adopt this yet — `NocturneOAuth.swift` is
+/// outside the API unit's paths. Until it does, the retry asks the provider for a
+/// token again, which only refreshes when the token has expired.
+protocol NocturneForcingRefresh: Sendable {
+    func refreshedAccessToken() async throws -> String
+}
