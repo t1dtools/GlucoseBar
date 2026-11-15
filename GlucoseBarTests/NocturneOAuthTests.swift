@@ -4,6 +4,7 @@
 //
 
 import XCTest
+import Combine
 @testable import GlucoseBar
 
 /// Covers `NocturneOAuth`: the device grant's polling state machine, refresh
@@ -526,10 +527,9 @@ final class NocturneOAuthTests: XCTestCase {
         XCTAssertEqual(store.savedCredentials, nil)
     }
 
-    /// The guard's contract is the generation, not cancellation. This transport
-    /// ignores cancellation, so the rotated pair really is on its way back when
-    /// the user signs out — and the write must still be dropped, with the guard's
-    /// own error rather than a transport failure.
+    /// The guard's contract is the generation, not cancellation, and not timing.
+    /// The stub holds the response until this test releases it, so there is no
+    /// budget in which the reply could arrive early on a stalled runner.
     func testGenerationGuardDiscardsASaveThatOutlivesSignOut() async throws {
         let store = StubCredentialStore()
         let base = storedCredentials()
@@ -539,14 +539,17 @@ final class NocturneOAuthTests: XCTestCase {
         transport.enqueue(
             status: 200,
             body: tokenBody(access: "ACCESS-TOKEN-2", refresh: "REFRESH-TOKEN-2"),
-            delay: .milliseconds(300),
-            survivesCancellation: true
+            survivesCancellation: true,
+            waitsRelease: true
         )
         let client = makeClient(transport: transport, store: store, sleeps: sleeps)
 
         let refresh = Task { try await client.refresh(base) }
-        try await Task.sleep(for: .milliseconds(60))
+        // The stub has the request in hand and is holding its reply: sign out now,
+        // then let the response through. No sleep decides the order.
+        await transport.waitForRequestCount(1)
         await client.signOut(base)
+        transport.releaseHeldResponses()
 
         var refreshError: Error?
         do { _ = try await refresh.value } catch { refreshError = error }
@@ -638,6 +641,126 @@ final class NocturneOAuthTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Refresh after a lost write
+
+    /// A rotation whose keychain write failed leaves the store holding the
+    /// superseded token while the live pair sits in memory. When the store's token
+    /// is then rejected, the client retries once from memory instead of deleting
+    /// the record and forcing a re-sign-in.
+    func testInvalidGrantRetriesOnceFromTheInMemoryPair() async throws {
+        let store = StubCredentialStore()
+        store.seed(storedCredentials(expiresAt: fixedNow.addingTimeInterval(-10)))
+        let sleeps = SleepRecorder()
+        let transport = StubTransport()
+        let client = makeClient(transport: transport, store: store, sleeps: sleeps)
+        let source = NocturneTokenSource(client: client, storage: store, now: { [fixedNow] in fixedNow })
+
+        // Rotate, but lose the write: only the in-memory cache gets the new pair.
+        store.setFailsSaves(true)
+        transport.enqueue(status: 200, body: tokenBody(access: "ACCESS-TOKEN-2", refresh: "REFRESH-TOKEN-2"))
+        let rotated = try await source.validAccessToken()
+        XCTAssertEqual(rotated, "ACCESS-TOKEN-2")
+        XCTAssertEqual(store.savedCredentials?.refreshToken, refreshToken,
+                       "the write failed, so the store kept the superseded pair")
+        store.setFailsSaves(false)
+
+        // The store's (superseded) token is rejected; the in-memory one is live.
+        transport.enqueue(status: 400, body: #"{"error":"invalid_grant"}"#)
+        transport.enqueue(status: 200, body: tokenBody(access: "ACCESS-TOKEN-3", refresh: "REFRESH-TOKEN-3"))
+
+        let retried = try await source.refreshedAccessToken()
+        XCTAssertEqual(retried, "ACCESS-TOKEN-3")
+        XCTAssertEqual(transport.bodies.count, 3, "one rotation, one rejection, one retry")
+        XCTAssertTrue(transport.bodies[1].contains("refresh_token=\(refreshToken)"), transport.bodies[1])
+        XCTAssertTrue(transport.bodies[2].contains("refresh_token=REFRESH-TOKEN-2"), transport.bodies[2])
+        XCTAssertEqual(store.savedCredentials?.refreshToken, "REFRESH-TOKEN-3", "the retry persisted the live pair")
+        XCTAssertEqual(store.deleteCount, 0, "no dead grant was concluded while a live pair was in hand")
+    }
+
+    // MARK: - AID failure reporting (NocturneProvider)
+
+    private var glucoseBody: String {
+        #"{"data":[{"id":"g1","mgdl":120,"mills":1794702232223}],"pagination":{"limit":1,"offset":0}}"#
+    }
+
+    /// A tenant whose AID endpoints answer 403 from the first cycle has a working
+    /// glucose grant that lacks the AID scope. That is actionable and must be said:
+    /// the "no loop yet" guard used to silence it forever, because
+    /// `RemoteGlucoseSource` is only set after a *successful* AID fetch.
+    @MainActor
+    func testAIDForbiddenFromTheFirstCycleIsReported() async {
+        let transport = StubTransport()
+        transport.enqueue(status: 200, body: glucoseBody)
+        transport.enqueue(status: 403, body: "{}")
+        let provider = Nocturne(
+            baseURL: "https://tenant.example",
+            tokenProvider: StubTokenProvider(token: accessToken),
+            aidEnabled: true,
+            transport: transport
+        )
+
+        await provider.fetch()
+
+        XCTAssertEqual(provider.RemoteGlucoseSource, .null, "no AID snapshot was ever read")
+        XCTAssertEqual(provider.issueKind, .credentials, "a missing AID scope is something the user can fix")
+        XCTAssertEqual(provider.providerIssue, NocturneAPIError.forbidden.errorDescription)
+        XCTAssertFalse(provider.getSafeGlucoseEntries().isEmpty, "the glucose reading is kept")
+    }
+
+    /// The one silent case: a tenant that has never had a loop, whose AID endpoint
+    /// simply has nothing to offer.
+    @MainActor
+    func testAIDNotFoundWithNoLoopEverSeenStaysSilent() async {
+        let transport = StubTransport()
+        transport.enqueue(status: 200, body: glucoseBody)
+        transport.enqueue(status: 404, body: "{}")
+        let provider = Nocturne(
+            baseURL: "https://tenant.example",
+            tokenProvider: StubTokenProvider(token: accessToken),
+            aidEnabled: true,
+            transport: transport
+        )
+
+        await provider.fetch()
+
+        XCTAssertEqual(provider.issueKind, .none)
+        XCTAssertNil(provider.providerIssue)
+        XCTAssertFalse(provider.getSafeGlucoseEntries().isEmpty)
+    }
+
+    /// A loop-bearing tenant with a persistently failing AID endpoint keeps one
+    /// banner instead of flipping cleared→set around every await.
+    @MainActor
+    func testAIDIssueDoesNotFlickerBetweenCycles() async {
+        let transport = StubTransport()
+        for _ in 0..<2 {
+            transport.enqueue(status: 200, body: glucoseBody)
+            transport.enqueue(status: 500, body: "{}")
+        }
+        let provider = Nocturne(
+            baseURL: "https://tenant.example",
+            tokenProvider: StubTokenProvider(token: accessToken),
+            aidEnabled: true,
+            transport: transport
+        )
+
+        await provider.fetch()
+        XCTAssertEqual(provider.issueKind, .transient, "a 500 on the AID endpoints is a recoverable outage")
+        XCTAssertNotNil(provider.providerIssue)
+
+        let recorder = IssueRecorder()
+        let cancellable = provider.$providerIssue.sink { recorder.record($0) }
+        defer { cancellable.cancel() }
+
+        await provider.fetch()
+
+        XCTAssertEqual(provider.issueKind, .transient, "a 500 on the AID endpoints is a recoverable outage")
+        // The first emission is the value at subscription; nothing after it may be
+        // `nil`, which would be the banner clearing before the AID stage re-set it.
+        XCTAssertFalse(recorder.recorded.dropFirst().contains(where: { $0 == nil }),
+                       "the banner cleared between cycles: \(recorder.recorded)")
+    }
 }
 
 // MARK: - Fakes
@@ -653,6 +776,16 @@ final class StubTransport: NocturneHTTPTransport, @unchecked Sendable {
         /// already on the wire arrives even though the caller cancelled, which is
         /// the case the generation guard exists for.
         var survivesCancellation: Bool = false
+        /// When set, the reply is held until the test calls
+        /// `releaseHeldResponses()`. Together with `survivesCancellation` this
+        /// removes every timing budget from a "response lands after sign-out"
+        /// test.
+        var waitsRelease: Bool = false
+    }
+
+    private struct RequestWaiter {
+        let count: Int
+        let continuation: CheckedContinuation<Void, Never>
     }
 
     private let lock = NSLock()
@@ -660,11 +793,33 @@ final class StubTransport: NocturneHTTPTransport, @unchecked Sendable {
     private var recordedRequests: [URLRequest] = []
     private var recordedPaths: [String] = []
     private var recordedBodies: [String] = []
+    private var requestWaiters: [RequestWaiter] = []
+    private let releaseGate = StubReleaseGate()
 
-    func enqueue(status: Int = 200, body: String = "{}", delay: Duration? = nil, error: Error? = nil, survivesCancellation: Bool = false) {
+    func enqueue(status: Int = 200, body: String = "{}", delay: Duration? = nil, error: Error? = nil, survivesCancellation: Bool = false, waitsRelease: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
-        replies.append(Reply(status: status, body: body, delay: delay, error: error, survivesCancellation: survivesCancellation))
+        replies.append(Reply(status: status, body: body, delay: delay, error: error, survivesCancellation: survivesCancellation, waitsRelease: waitsRelease))
+    }
+
+    /// Lets every reply marked `waitsRelease` proceed. One-way, like a test gate.
+    func releaseHeldResponses() {
+        releaseGate.open()
+    }
+
+    /// Waits until the stub has taken at least `count` requests. Resumed from
+    /// inside `take`, so there is no polling or sleeping budget.
+    func waitForRequestCount(_ count: Int) async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if recordedRequests.count >= count {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            requestWaiters.append(RequestWaiter(count: count, continuation: continuation))
+            lock.unlock()
+        }
     }
 
     var requestCount: Int {
@@ -703,6 +858,9 @@ final class StubTransport: NocturneHTTPTransport, @unchecked Sendable {
                 try await Task.sleep(for: delay)
             }
         }
+        if reply.waitsRelease {
+            await releaseGate.wait()
+        }
         if let error = reply.error {
             throw error
         }
@@ -722,15 +880,54 @@ final class StubTransport: NocturneHTTPTransport, @unchecked Sendable {
         }
     }
 
-    /// Kept synchronous so the lock is never held across an `await`.
+    /// Kept synchronous so the lock is never held across an `await`. Waiters for a
+    /// request count are resumed after the lock is released.
     private func take(_ request: URLRequest) -> Reply? {
         lock.lock()
-        defer { lock.unlock() }
         recordedRequests.append(request)
         recordedPaths.append(request.url?.path ?? "")
         recordedBodies.append(request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "")
-        guard !replies.isEmpty else { return nil }
-        return replies.removeFirst()
+        let reply = replies.isEmpty ? nil : replies.removeFirst()
+        let ready = requestWaiters.filter { recordedRequests.count >= $0.count }
+        requestWaiters.removeAll { recordedRequests.count >= $0.count }
+        lock.unlock()
+        for waiter in ready {
+            waiter.continuation.resume()
+        }
+        return reply
+    }
+}
+
+/// A one-way async gate: `wait()` suspends until `open()` runs, and `open()` stays
+/// open. `withCheckedContinuation` has no cancellation handler, so a test can hold
+/// a response across a `Task.cancel()` without a timing budget.
+final class StubReleaseGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if isOpen {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            waiters.append(continuation)
+            lock.unlock()
+        }
+    }
+
+    func open() {
+        lock.lock()
+        isOpen = true
+        let pending = waiters
+        waiters.removeAll()
+        lock.unlock()
+        for continuation in pending {
+            continuation.resume()
+        }
     }
 }
 
@@ -741,6 +938,15 @@ final class StubCredentialStore: NocturneCredentialStoring, @unchecked Sendable 
     private var stored: [String: NocturneCredentials] = [:]
     private var saves = 0
     private var deletes = 0
+    private var failsSaves = false
+
+    /// Makes writes fail the way a locked keychain would, without touching what is
+    /// already stored.
+    func setFailsSaves(_ failing: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        failsSaves = failing
+    }
 
     func seed(_ credentials: NocturneCredentials) {
         lock.lock()
@@ -793,6 +999,9 @@ final class StubCredentialStore: NocturneCredentialStoring, @unchecked Sendable 
     func saveCredentials(_ credentials: NocturneCredentials) throws {
         lock.lock()
         defer { lock.unlock() }
+        if failsSaves {
+            throw StubStoreError.writeFailed
+        }
         saves += 1
         stored[credentials.tenantURL] = credentials
     }
@@ -827,5 +1036,32 @@ final class SleepRecorder: @unchecked Sendable {
         // `withLock` rather than lock/unlock: taking a plain `NSLock` in an async
         // function is unavailable in Swift 6 (and warns today).
         lock.withLock { recorded.append(seconds) }
+    }
+}
+/// A credential-store failure a real keychain reports when it is locked.
+enum StubStoreError: Error {
+    case writeFailed
+}
+
+/// Hands out a fixed access token, enough to drive the provider's fetch cycle
+/// against a scripted transport.
+struct StubTokenProvider: NocturneTokenProvider, Sendable {
+    let token: String
+
+    func validAccessToken() async throws -> String { token }
+}
+
+/// Collects `providerIssue` emissions so a test can prove the banner never
+/// flickers through `nil` between cycles.
+final class IssueRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String?] = []
+
+    func record(_ value: String?) {
+        lock.withLock { values.append(value) }
+    }
+
+    var recorded: [String?] {
+        lock.withLock { values }
     }
 }

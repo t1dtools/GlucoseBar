@@ -441,18 +441,47 @@ struct NocturneOAuthClient: Sendable {
     /// Rotates the token pair. The returned refresh token replaces the stored
     /// one in a single write; a rejected refresh is a dead grant, and only then
     /// is the stored record removed.
-    func refresh(_ credentials: NocturneCredentials) async throws -> NocturneCredentials {
+    ///
+    /// `fallback` is the in-memory pair this source still holds, if any. It is
+    /// only consulted after the stored pair is rejected once: a rotation that
+    /// failed to persist leaves the store with the superseded token while the
+    /// live one exists only in memory, and that must not be read as a dead grant.
+    func refresh(_ credentials: NocturneCredentials, fallback: NocturneCredentials? = nil) async throws -> NocturneCredentials {
         // One refresh per tenant across every token source in the process.
         let generation = NocturneRefreshGate.shared.generation(for: tenantKey)
         let (id, task) = NocturneRefreshGate.shared.startOrJoin(key: tenantKey) { [self] in
-            Task { try await performRefresh(credentials, generation: generation) }
+            Task { try await performRefresh(credentials, generation: generation, fallback: fallback) }
         }
         defer { NocturneRefreshGate.shared.finish(key: tenantKey, id: id) }
         return try await task.value
     }
 
     /// The network half of a refresh. Not called directly: `refresh` gates it.
-    private func performRefresh(_ credentials: NocturneCredentials, generation: Int) async throws -> NocturneCredentials {
+    private func performRefresh(
+        _ credentials: NocturneCredentials,
+        generation: Int,
+        fallback: NocturneCredentials?
+    ) async throws -> NocturneCredentials {
+        do {
+            return try await rotate(credentials, generation: generation)
+        } catch let error as NocturneOAuthError where error.isDeadGrant && error != .sessionEnded {
+            // The rejection is only conclusive for a pair the tenant should still
+            // accept. A different pair in memory is one whose rotation never made
+            // it to the keychain; try it once before calling the grant dead.
+            guard let fallback, fallback.refreshToken != credentials.refreshToken else {
+                return try concludeDeadGrant(generation)
+            }
+            log("Retrying the Nocturne refresh from the in-memory pair", level: .info)
+            do {
+                return try await rotate(fallback, generation: generation)
+            } catch let retryError as NocturneOAuthError where retryError.isDeadGrant && retryError != .sessionEnded {
+                return try concludeDeadGrant(generation)
+            }
+        }
+    }
+
+    /// One rotation attempt: send a refresh token and write the rotated pair.
+    private func rotate(_ credentials: NocturneCredentials, generation: Int) async throws -> NocturneCredentials {
         guard let refreshToken = credentials.refreshToken else {
             // No refresh token: the session cannot be extended without the user.
             throw NocturneOAuthError.refreshRejected
@@ -464,57 +493,64 @@ struct NocturneOAuthClient: Sendable {
             ("client_id", credentials.clientId),
         ])
 
-        do {
-            let response = try await send("/api/oauth/token", body: body, contentType: Self.formContentType)
-            switch try tokenGrant(from: response) {
-            case .tokens(let payload):
-                let rotated = credentials.rotated(
-                    accessToken: payload.accessToken,
-                    refreshToken: payload.refreshToken,
-                    expiresAt: expiryDate(for: payload)
-                )
-                // One record, one write: new access token and the refresh token
-                // it replaced land together or not at all. The gate holds its lock
-                // across the liveness check and the write, so a sign-out cannot
-                // land in a gap between the two and be overwritten.
-                let committed: Bool?
-                do {
-                    committed = try NocturneRefreshGate.shared.commitIfCurrent(key: tenantKey, generation: generation) {
-                        try storage.saveCredentials(rotated)
-                    }
-                } catch {
-                    // The session still works for this run; only the next launch
-                    // pays for it. Losing the rotated token silently would be
-                    // worse, so this is logged loudly without any token value.
-                    log("Could not persist the rotated Nocturne refresh token", level: .error)
-                    committed = nil
+        let response = try await send("/api/oauth/token", body: body, contentType: Self.formContentType)
+        switch try tokenGrant(from: response) {
+        case .tokens(let payload):
+            let rotated = credentials.rotated(
+                accessToken: payload.accessToken,
+                refreshToken: payload.refreshToken,
+                expiresAt: expiryDate(for: payload)
+            )
+            // One record, one write: new access token and the refresh token it
+            // replaced land together or not at all. The gate holds its lock across
+            // the liveness check and the write, so a sign-out cannot land in a gap
+            // between the two and be overwritten.
+            let committed: Bool?
+            do {
+                committed = try NocturneRefreshGate.shared.commitIfCurrent(key: tenantKey, generation: generation) {
+                    try storage.saveCredentials(rotated)
                 }
-                // A sign-out that landed while this request was in flight wins:
-                // writing the rotated pair would sign the user back in with a
-                // refresh token the tenant never revoked.
-                if committed == false {
-                    throw NocturneOAuthError.sessionEnded
-                }
-                log("Refreshed the access token", level: .debug)
-                return rotated
-            case .pending, .slowDown:
-                throw NocturneOAuthError.invalidResponse("token refresh response")
+            } catch {
+                // The session still works for this run; only the next launch pays
+                // for it. Losing the rotated token silently would be worse, so this
+                // is logged loudly without any token value.
+                log("Could not persist the rotated Nocturne refresh token", level: .error)
+                committed = nil
             }
-        } catch let error as NocturneOAuthError where error.isDeadGrant {
-            guard NocturneRefreshGate.shared.isCurrent(key: tenantKey, generation: generation) else {
-                // Signed out while this request was in flight: nothing to clear and
-                // nothing to report.
+            // A sign-out that landed while this request was in flight wins: writing
+            // the rotated pair would sign the user back in with a refresh token the
+            // tenant never revoked.
+            if committed == false {
                 throw NocturneOAuthError.sessionEnded
             }
-            // Confirmed dead by the server, so the record is worthless now.
-            do {
+            log("Refreshed the access token", level: .debug)
+            return rotated
+        case .pending, .slowDown:
+            throw NocturneOAuthError.invalidResponse("token refresh response")
+        }
+    }
+
+    /// The grant is dead: drop the record and tell the UI, both through the gate so
+    /// the file has one commit idiom. Always throws — the caller returns from it.
+    private func concludeDeadGrant(_ generation: Int) throws -> NocturneCredentials {
+        let cleared: Bool
+        do {
+            cleared = try NocturneRefreshGate.shared.commitIfCurrent(key: tenantKey, generation: generation) {
                 try storage.deleteCredentials(forTenant: tenantKey)
-            } catch {
-                log("Could not clear the dead Nocturne credential record", level: .error)
             }
+        } catch {
+            // Only the local cleanup failed; the grant is still worthless.
+            log("Could not clear the dead Nocturne credential record", level: .error)
             NotificationCenter.default.post(name: .nocturneSessionEnded, object: tenantKey)
             throw NocturneOAuthError.refreshRejected
         }
+        guard cleared else {
+            // Signed out while this request was in flight: nothing to clear and
+            // nothing to report.
+            throw NocturneOAuthError.sessionEnded
+        }
+        NotificationCenter.default.post(name: .nocturneSessionEnded, object: tenantKey)
+        throw NocturneOAuthError.refreshRejected
     }
 
     // MARK: Revocation
@@ -848,7 +884,9 @@ final class NocturneTokenSource: NocturneTokenProvider, NocturneForcingRefresh, 
     /// this object cached its copy, and sending the superseded refresh token would
     /// earn an `invalid_grant` that deletes the store's good record.
     ///
-    /// The in-memory copy is only a fallback for a store read that failed.
+    /// The in-memory copy is the fallback: it is used when the store read throws,
+    /// and the client receives it as `fallback` so a rotation that failed to
+    /// persist is retried instead of read as a dead grant.
     private func refreshBase() -> NocturneCredentials? {
         do {
             // No record, or one belonging to another tenant: nil, not a reason to
@@ -870,7 +908,9 @@ final class NocturneTokenSource: NocturneTokenProvider, NocturneForcingRefresh, 
 
     private func refreshOnce(_ base: NocturneCredentials) async throws -> NocturneCredentials {
         do {
-            let refreshed = try await client.refresh(base)
+            // `snapshot()` is what a failed earlier save left behind: the client
+            // only retries from it after the stored pair is rejected.
+            let refreshed = try await client.refresh(base, fallback: snapshot())
             store(refreshed)
             return refreshed
         } catch {
