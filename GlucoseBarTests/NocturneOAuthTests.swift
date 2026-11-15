@@ -410,6 +410,85 @@ final class NocturneOAuthTests: XCTestCase {
         XCTAssertEqual(store.deleteCount, 1)
     }
 
+    // MARK: - Cross-instance concurrency
+
+    /// The app builds a new token source for every provider construction and again
+    /// for Test Connection. A per-object guard cannot stop two of them from
+    /// rotating the same refresh token, so the single-flight has to be process-wide.
+    func testTwoDifferentTokenSourcesShareOneRefresh() async throws {
+        let store = StubCredentialStore()
+        store.seed(storedCredentials(expiresAt: fixedNow.addingTimeInterval(-10)))
+        let sleeps = SleepRecorder()
+        let transport = StubTransport()
+        transport.enqueue(status: 200, body: tokenBody(access: "ACCESS-TOKEN-2", refresh: "REFRESH-TOKEN-2"), delay: .milliseconds(120))
+
+        // Two clients, two sources, same tenant — the shape the app produces.
+        let sourceA = NocturneTokenSource(client: makeClient(transport: transport, store: store, sleeps: sleeps), storage: store, now: { [fixedNow] in fixedNow })
+        let sourceB = NocturneTokenSource(client: makeClient(transport: transport, store: store, sleeps: sleeps), storage: store, now: { [fixedNow] in fixedNow })
+
+        async let tokenA = sourceA.validAccessToken()
+        async let tokenB = sourceB.validAccessToken()
+        let tokens = try await [tokenA, tokenB]
+
+        XCTAssertEqual(transport.requestCount, 1, "two sources, one refresh request")
+        XCTAssertEqual(store.saveCount, 1, "one rotation, one write")
+        XCTAssertEqual(tokens, ["ACCESS-TOKEN-2", "ACCESS-TOKEN-2"])
+        XCTAssertEqual(store.savedCredentials?.refreshToken, "REFRESH-TOKEN-2")
+    }
+
+    /// The API client's 401 retry must rotate the token, not re-send the one the
+    /// server just rejected.
+    func testAPIRetryAfter401RefreshesTheToken() async throws {
+        let store = StubCredentialStore()
+        // Deliberately still valid by the clock: the server rejects it early.
+        store.seed(storedCredentials(expiresAt: fixedNow.addingTimeInterval(900)))
+
+        let sleeps = SleepRecorder()
+
+        // One transport plays both roles: the first v4 read is rejected, the token
+        // endpoint answers, the retried read succeeds.
+        let transport = StubTransport()
+        let oauthClient = makeClient(transport: transport, store: store, sleeps: sleeps)
+        let source = NocturneTokenSource(client: oauthClient, storage: store, now: { [fixedNow] in fixedNow })
+
+        transport.enqueue(status: 401, body: "{}")
+        transport.enqueue(status: 200, body: tokenBody(access: "ACCESS-TOKEN-2", refresh: "REFRESH-TOKEN-2"))
+        transport.enqueue(status: 200, body: #"{"data":[],"pagination":{"limit":1,"offset":0}}"#)
+
+        let api = NocturneAPIClient(baseURL: tenant, tokenProvider: source, transport: transport)
+        let page = try await api.sensorGlucose(limit: 1)
+
+        XCTAssertTrue(page.data.isEmpty)
+        XCTAssertEqual(transport.paths, ["/api/v4/glucose/sensor", "/api/oauth/token", "/api/v4/glucose/sensor"])
+        XCTAssertEqual(transport.requests[2].value(forHTTPHeaderField: "Authorization"), "Bearer ACCESS-TOKEN-2",
+                       "the retry must carry the rotated token")
+        XCTAssertEqual(store.savedCredentials?.refreshToken, "REFRESH-TOKEN-2", "the rotation is persisted")
+    }
+
+    // MARK: - Sign-out during a refresh
+
+    /// A refresh that lands after sign-out must not write the record back: the user
+    /// asked to be signed out and has revoked the grant they were holding.
+    func testRefreshInFlightDoesNotResurrectTheRecordAfterSignOut() async throws {
+        let store = StubCredentialStore()
+        store.seed(storedCredentials())
+        let sleeps = SleepRecorder()
+        let transport = StubTransport()
+        transport.enqueue(status: 200, body: tokenBody(access: "ACCESS-TOKEN-2", refresh: "REFRESH-TOKEN-2"), delay: .milliseconds(300))
+        let client = makeClient(transport: transport, store: store, sleeps: sleeps)
+
+        let refresh = Task { try await client.refresh(storedCredentials()) }
+        // Let the refresh reach the network, then sign out underneath it.
+        try await Task.sleep(for: .milliseconds(60))
+        await client.signOut(storedCredentials())
+
+        var refreshError: Error?
+        do { _ = try await refresh.value } catch { refreshError = error }
+        XCTAssertNotNil(refreshError, "the superseded refresh must not report success")
+        XCTAssertNil(store.savedCredentials, "sign-out must survive the in-flight refresh")
+        XCTAssertEqual(store.savedCredentials, nil)
+    }
+
     // MARK: - Secrets
 
     func testErrorDescriptionsNeverContainSecrets() async throws {
@@ -595,6 +674,13 @@ final class StubCredentialStore: NocturneCredentialStoring, @unchecked Sendable 
         defer { lock.unlock() }
         deletes += 1
         stored.removeValue(forKey: tenantURL)
+    }
+
+    func deleteAllCredentials() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        deletes += 1
+        stored.removeAll()
     }
 }
 

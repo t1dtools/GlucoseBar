@@ -89,7 +89,12 @@ protocol NocturneCredentialStoring: Sendable {
     func saveRegistration(_ registration: NocturneClientRegistration) throws
     func credentials(forTenant tenantURL: String) throws -> NocturneCredentials?
     func saveCredentials(_ credentials: NocturneCredentials) throws
+    /// Removes the record only when it belongs to `tenantURL`; a record for another
+    /// tenant is left alone.
     func deleteCredentials(forTenant tenantURL: String) throws
+    /// Removes whatever record is stored, whichever tenant it belongs to. Used when
+    /// the app signs out without knowing the tenant (an unusable address).
+    func deleteAllCredentials() throws
 }
 
 /// One HTTP round trip, reduced to what the Nocturne code needs.
@@ -199,21 +204,42 @@ enum NocturneTrend: String, CaseIterable, Sendable {
 }
 
 /// One predicted curve. `predicted*Json` arrives as a *string* holding a bare
-/// JSON array of mg/dL integers; objects with a `value` field are tolerated in
-/// case that shape ever appears.
+/// JSON array of mg/dL integers. An array of objects is accepted too, for the
+/// shape an AID system other than the probed one might emit; its `value` (or
+/// `glucose`) field is what carries the point.
 struct NocturneForecast: Sendable, Equatable {
     let values: [Int]
     let start: Date?
 
+    private struct Point: Decodable {
+        let value: Double?
+        let glucose: Double?
+
+        var number: Double? { value ?? glucose }
+    }
+
     init?(jsonString: String?, start: Date?) {
         guard let jsonString,
-              let data = jsonString.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([Double].self, from: data),
-              !decoded.isEmpty else {
+              let data = jsonString.data(using: .utf8) else {
             return nil
         }
-        self.values = decoded.map { Int($0.rounded()) }
-        self.start = start
+
+        if let decoded = try? JSONDecoder().decode([Double].self, from: data) {
+            guard !decoded.isEmpty else { return nil }
+            self.values = decoded.map { Int($0.rounded()) }
+            self.start = start
+            return
+        }
+
+        if let points = try? JSONDecoder().decode([Point].self, from: data) {
+            let decoded = points.compactMap(\.number).map { Int($0.rounded()) }
+            guard !decoded.isEmpty else { return nil }
+            self.values = decoded
+            self.start = start
+            return
+        }
+
+        return nil
     }
 
     init?(values: [Int], start: Date?) {
@@ -372,9 +398,9 @@ struct CarbIntake: Decodable, Sendable, Equatable {
 /// Optional capability of a token provider: force a refresh even though the
 /// cached access token has not expired yet, for the 401-retry path.
 ///
-/// `NocturneTokenSource` does not adopt this yet — `NocturneOAuth.swift` is
-/// outside the API unit's paths. Until it does, the retry asks the provider for a
-/// token again, which only refreshes when the token has expired.
+/// `NocturneTokenSource` adopts this, so the 401 retry rotates the token instead
+/// of re-sending the one the server just rejected. A provider without the
+/// capability still gets a retry, but only a refresh that the clock agrees with.
 protocol NocturneForcingRefresh: Sendable {
     func refreshedAccessToken() async throws -> String
 }

@@ -72,6 +72,9 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
     /// switch between "Sign in" and "Sign out" without reading the keychain on
     /// every redraw.
     @Published private(set) var nocturneSignedIn: Bool = false
+    /// Listens for a grant the OAuth client confirmed dead, so the screen stops
+    /// claiming the user is signed in without requiring a restart.
+    private var nocturneSessionObserver: NSObjectProtocol?
 
     // AID
     @Published var aidEnableAID: Bool = false
@@ -138,6 +141,22 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         self.defaults = defaults
         self.credentials = credentials
         load()
+
+        nocturneSessionObserver = NotificationCenter.default.addObserver(
+            forName: .nocturneSessionEnded,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            // Pull out the tenant before hopping actors: `Notification` is not
+            // Sendable, but the string that names our tenant is.
+            let endedTenant = notification.object as? String
+            Task { @MainActor [weak self] in
+                guard let self, let endedTenant else { return }
+                // Only react to our own tenant: the record that died belongs to one.
+                guard self.nocturneOAuthClient()?.tenantKey == endedTenant else { return }
+                self.refreshNocturneState()
+            }
+        }
         // Re-open the log file if debug mode was already enabled before this launch.
         // This is where file rotation happens: the previous session's debug.log gets
         // archived with a timestamp before a fresh one is opened.
@@ -627,6 +646,9 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
             let storage = nocturneStorage()
             if let client = nocturneOAuthClient(),
                let credentials = try? storage.credentials(forTenant: client.tenantKey) {
+                // Cancel any refresh first: it must not write the record back after
+                // the delete below.
+                client.invalidateSession()
                 Task { await client.revoke(credentials) }
             }
             self.nocturneURL = ""
@@ -703,24 +725,33 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         } else {
             // No usable client (the address was cleared or edited): drop whatever
             // is stored so the app stops believing it is signed in.
-            try? storage.deleteCredentials(forTenant: "")
+            try? storage.deleteAllCredentials()
         }
         refreshNocturneState()
     }
 
-    /// Proves the stored grant still works without fetching any history.
+    /// Proves the stored grant works end to end: builds the provider and runs its
+    /// verify-only check, which fetches a single reading and no history.
+    ///
+    /// Asking the token source for a token would not be a test at all — a stored
+    /// record inside its 60 s margin answers that from the keychain without a
+    /// request, so a revoked grant or a dead host would still show "Connection OK".
     private func testNocturneSignIn() async -> ProviderIssueKind {
-        guard let tokenProvider = nocturneTokenProvider() else {
+        guard let tenant = NocturneTenant.url(from: nocturneURL),
+              let tokenProvider = nocturneTokenProvider() else {
             return .configuration
         }
-        do {
-            _ = try await tokenProvider.validAccessToken()
-            return .none
-        } catch let error as NocturneOAuthError {
-            return error.issueKind
-        } catch {
-            return .transient
-        }
+
+        let provider = Nocturne(
+            baseURL: tenant.absoluteString,
+            tokenProvider: tokenProvider,
+            aidEnabled: false
+        )
+        let verified = await provider.verifyCredentials()
+        // A dead grant also means the settings screen must stop saying "Signed in".
+        refreshNocturneState()
+        if verified { return .none }
+        return provider.issueKind == .none ? .transient : provider.issueKind
     }
 
     /// Runs the provider's credential check and returns the classified issue.

@@ -125,6 +125,19 @@ final class NocturneDecodingTests: XCTestCase {
         XCTAssertEqual(page.data[1].predictedUam?.values.count, 43)
     }
 
+    /// The probe only ever saw bare integer arrays. The decoder also accepts an
+    /// object array, which the model comment now claims and this pins down.
+    func testForecastCurveAcceptsObjectPoints() {
+        let forecast = NocturneForecast(
+            jsonString: #"[{"value": 100}, {"glucose": 101.4}, {"note": "no number"}]"#,
+            start: nil
+        )
+
+        XCTAssertEqual(forecast?.values, [100, 101], "value and glucose carry the point; a point with neither is skipped")
+        XCTAssertNil(NocturneForecast(jsonString: "", start: nil))
+        XCTAssertNil(NocturneForecast(jsonString: "not json", start: nil))
+    }
+
     func testApsSnapshotMapsIntoExtraProperties() throws {
         let page = try decode(NocturnePage<ApsSnapshot>.self, "aps-snapshot")
         let extras = NocturneMapping.extras(aps: page.data[0], pump: nil, latestTempBasal: nil)
