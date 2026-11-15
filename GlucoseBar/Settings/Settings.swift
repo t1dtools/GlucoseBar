@@ -607,11 +607,19 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         self.loadInternal()
     }
 
-    func deleteCGMProvider() {
-        settingsQueue.async(flags: .barrier) { [weak self] in
-            Task { @MainActor in
-                guard let self = self else { return }
-                self.deleteCGMProviderInternal()
+    /// Deletes the current provider's data.
+    ///
+    /// Awaiting it guarantees the deletion has been applied, so a caller can
+    /// rebuild the running provider afterwards without racing the settings queue.
+    /// That matters for Nocturne: its token source caches the access token, so a
+    /// provider left running would keep fetching after the user deleted the data.
+    func deleteCGMProvider() async {
+        await withCheckedContinuation { continuation in
+            settingsQueue.async(flags: .barrier) { [weak self] in
+                Task { @MainActor in
+                    self?.deleteCGMProviderInternal()
+                    continuation.resume()
+                }
             }
         }
     }
@@ -730,6 +738,16 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
         refreshNocturneState()
     }
 
+    /// Cancel a device sign-in that is still polling.
+    ///
+    /// Cancelling the polling task stops the loop, but a token response already on
+    /// its way would still be handed to `pollForTokens`. Bumping the gate's
+    /// generation makes that response unusable, so the user is not signed in by
+    /// the request they cancelled.
+    func nocturneCancelSignIn() {
+        nocturneOAuthClient()?.invalidateSession()
+    }
+
     /// Proves the stored grant works end to end: builds the provider and runs its
     /// verify-only check, which fetches a single reading and no history.
     ///
@@ -761,9 +779,9 @@ class SettingsStore: ObservableObject, @unchecked Sendable {
     func testCGMProvider() async -> ProviderIssueKind {
         if self.cgmProvider == .nocturne {
             // Nocturne has no username or password to hand the provider: proving
-            // the sign-in means asking the token provider for a working token,
-            // which refreshes the stored grant if it has expired. That is the
-            // whole check — no history fetch, which is what verify-only is for.
+            // the sign-in means building the provider and letting it fetch one
+            // reading, which exercises the stored grant and the tenant address
+            // together. No history is fetched, which is what verify-only is for.
             let kind = await self.testNocturneSignIn()
             self.logger.dlog("testCGMProvider nocturne: \(kind.rawValue)", category: "settingsstore", level: .default)
             return kind
@@ -853,16 +871,29 @@ enum NocturneTenant {
     /// The tenant root for a user-typed address, or nil when it cannot be used.
     /// http(s) only: unlike Nightscout there is no socket on the same string, so a
     /// `ws://` address is a typo here rather than an alternative scheme.
+    ///
+    /// A path, query or fragment is rejected too: every v4 and OAuth path is
+    /// appended to this root, so `https://host/nocturne` would send every request
+    /// to `/nocturne/api/…` and 404. The field's copy already says "no path".
     static func url(from raw: String) -> URL? {
         switch ProviderURL.validate(raw) {
         case .success(let url):
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
                 return nil
             }
+            guard isRoot(url) else { return nil }
             return url
         case .failure:
             return nil
         }
+    }
+
+    /// Whether a validated address is a bare tenant root: no path beyond `/`, no
+    /// query, no fragment. Split out so the settings screen can tell the user why
+    /// the address was refused.
+    static func isRoot(_ url: URL) -> Bool {
+        let path = url.path
+        return (path.isEmpty || path == "/") && url.query == nil && url.fragment == nil
     }
 }
 

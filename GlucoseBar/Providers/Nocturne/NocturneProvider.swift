@@ -154,8 +154,13 @@ final class Nocturne: Provider, @unchecked Sendable {
                 RemoteGlucoseSource = device
             }
 
+            // A temp basal that has already ended is not the running rate: without
+            // the end filter the newest one in the six-hour window would show as
+            // current for hours after it stopped. The APS snapshot's enacted rate
+            // is the fallback in `extras`.
+            let now = Date()
             let latestTempBasal = tempBasalPage.data
-                .filter { $0.rate != nil }
+                .filter { $0.rate != nil && ($0.endDate ?? .distantPast) > now }
                 .max { ($0.startDate ?? .distantPast) < ($1.startDate ?? .distantPast) }
 
             GlucoseSourceExtras = NocturneMapping.extras(aps: aps, pump: pumpPage.data.first, latestTempBasal: latestTempBasal)
@@ -168,9 +173,9 @@ final class Nocturne: Provider, @unchecked Sendable {
             plog("nocturne: AID \(device.rawValue), \(bolusPage.data.count) boluses, \(tempBasalPage.data.count) temp basals, \(carbPage.data.count) carbs",
                  category: "nocturne", level: .debug)
         } catch let error as NocturneAPIError {
-            // The glucose fetch already succeeded; a missing AID snapshot must not
-            // discard it. Report the classified issue and keep the readings.
-            report(error)
+            // The glucose fetch already succeeded, so this is about the AID
+            // endpoints, not the tenant address. Keep the readings.
+            reportAIDFailure(error)
         } catch {
             noteTransportFailure()
         }
@@ -269,5 +274,37 @@ final class Nocturne: Provider, @unchecked Sendable {
         }
         plog("nocturne request failed: \(error.errorDescription ?? "unknown")", category: "nocturne", level: .error)
         setIssue(error.errorDescription, kind: error.issueKind)
+    }
+
+    /// An AID-endpoint failure, reported for what it is.
+    ///
+    /// Glucose already arrived from this tenant, so the address is demonstrably
+    /// right: a 404 here means "this tenant has no APS data at these endpoints",
+    /// not "check the tenant address". A tenant that has never reported a loop
+    /// gets no banner at all — there is no AID system to complain about, and
+    /// saying nothing is also what stops the banner flickering every cycle.
+    private func reportAIDFailure(_ error: NocturneAPIError) {
+        if case .transport = error {
+            noteTransportFailure()
+        } else {
+            noteResponseReceived()
+        }
+        plog("nocturne AID request failed: \(error.errorDescription ?? "unknown")", category: "nocturne", level: .error)
+
+        // No loop was ever seen on this tenant: nothing to report.
+        guard RemoteGlucoseSource != .null else { return }
+
+        switch error {
+        case .notFound:
+            setIssue(
+                String(localized: "Nocturne did not return AID data for this tenant. Glucose readings are unaffected.", comment: "Error when a Nocturne AID endpoint answers 404 while glucose still works"),
+                kind: .transient
+            )
+        case .forbidden:
+            // A real grant, missing the AID scope: the user can fix that.
+            setIssue(error.errorDescription, kind: .credentials)
+        default:
+            setIssue(error.errorDescription, kind: error.issueKind)
+        }
     }
 }
