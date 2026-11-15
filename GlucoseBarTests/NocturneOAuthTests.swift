@@ -476,11 +476,14 @@ final class NocturneOAuthTests: XCTestCase {
         let transport = StubTransport()
         transport.enqueue(status: 200, body: tokenBody(access: "ACCESS-TOKEN-2", refresh: "REFRESH-TOKEN-2"), delay: .milliseconds(300))
         let client = makeClient(transport: transport, store: store, sleeps: sleeps)
+        // Build the record outside the task: capturing the test case in a sending
+        // closure is a data-race warning under Swift 6.
+        let base = storedCredentials()
 
-        let refresh = Task { try await client.refresh(storedCredentials()) }
+        let refresh = Task { try await client.refresh(base) }
         // Let the refresh reach the network, then sign out underneath it.
         try await Task.sleep(for: .milliseconds(60))
-        await client.signOut(storedCredentials())
+        await client.signOut(base)
 
         var refreshError: Error?
         do { _ = try await refresh.value } catch { refreshError = error }
@@ -696,8 +699,8 @@ final class SleepRecorder: @unchecked Sendable {
     }
 
     func record(_ seconds: TimeInterval) async throws {
-        lock.lock()
-        recorded.append(seconds)
-        lock.unlock()
+        // `withLock` rather than lock/unlock: taking a plain `NSLock` in an async
+        // function is unavailable in Swift 6 (and warns today).
+        lock.withLock { recorded.append(seconds) }
     }
 }
