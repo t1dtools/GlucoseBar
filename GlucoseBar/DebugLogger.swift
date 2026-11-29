@@ -16,8 +16,14 @@ final class DebugLogger: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "tools.t1d.GlucoseBar.debugLogger")
     private var fileHandle: FileHandle?
+    private var bytesWritten = 0
     private(set) var currentLogURL: URL?
 
+    /// Each file is capped, not just the number of them: debug mode logs at a few
+    /// KB/s, so a count-only rule let one file reach 600 MB and the directory
+    /// 1.8 GB, which is how build 118 ended up aborting on a full disk.
+    private let maxLogFileBytes = 25 * 1024 * 1024
+    /// Files kept in total, the live one included, so the directory stays ~250 MB.
     private let maxLogFiles = 10
 
     private init() {}
@@ -70,32 +76,52 @@ final class DebugLogger: @unchecked Sendable {
 
         // Archive any existing session file
         if FileManager.default.fileExists(atPath: live.path) {
-            let timestamp = ISO8601DateFormatter().string(from: Date())
-                .replacingOccurrences(of: ":", with: "-")   // Windows-safe filename
-            let archive = dir.appendingPathComponent("debug-\(timestamp).log")
-            try? FileManager.default.moveItem(at: live, to: archive)
+            archiveExistingLog(live, in: dir)
         }
 
-        // Create fresh file
+        startNewLog(at: live, in: dir)
+    }
+
+    /// Opens a fresh file and writes its header. Shared by the first open of a
+    /// session and by every rotation, so the two cannot drift apart.
+    private func startNewLog(at live: URL, in dir: URL) {
         FileManager.default.createFile(atPath: live.path, contents: nil)
 
-        pruneOldLogs(in: dir)
+        guard let handle = try? FileHandle(forWritingTo: live) else { return }
+        fileHandle = handle
+        currentLogURL = live
+        bytesWritten = 0
 
-        do {
-            let handle = try FileHandle(forWritingTo: live)
-            fileHandle = handle
-            currentLogURL = live
-            // The header always records the running build's identity, so a log
-            // pasted into an issue can be tied to a version without guessing.
-            let header = "--- GlucoseBar \(Bundle.main.appVersionLong) (\(Bundle.main.appBuild)) · \(DistributionChannel.detect().displayName) · macOS \(osVersionString()) · debug log opened \(isoNow()) ---\n"
-            handle.write(Data(header.utf8))
-            let sources = "--- Active sources: \(sourceSummary()) ---\n"
-            handle.write(Data(sources.utf8))
-        } catch {
-            // Can't write to log file — silently bail
-            fileHandle = nil
-            currentLogURL = nil
-        }
+        // The header always records the running build's identity, so a log
+        // pasted into an issue can be tied to a version without guessing.
+        let header = "--- GlucoseBar \(Bundle.main.appVersionLong) (\(Bundle.main.appBuild)) · \(DistributionChannel.detect().displayName) · macOS \(osVersionString()) · debug log opened \(isoNow()) ---\n"
+        let sources = "--- Active sources: \(sourceSummary()) ---\n"
+        write(header)
+        write(sources)
+
+        pruneOldLogs(in: dir)
+    }
+
+    /// Moves the live file aside under a datestamp. The handle has to be closed
+    /// first, or writes would follow the file into the archive.
+    private func archiveExistingLog(_ live: URL, in dir: URL) {
+        let timestamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")   // Windows-safe filename
+        let archive = dir.appendingPathComponent("debug-\(timestamp).log")
+        try? FileManager.default.moveItem(at: live, to: archive)
+    }
+
+    /// Starts the next file once the current one reaches the cap. The caller
+    /// holds the queue, so no write can land in the file while it is moved.
+    private func rotateIfNeeded() {
+        guard bytesWritten >= maxLogFileBytes, let live = currentLogURL else { return }
+        let dir = live.deletingLastPathComponent()
+
+        try? fileHandle?.close()
+        fileHandle = nil
+        currentLogURL = nil
+        archiveExistingLog(live, in: dir)
+        startNewLog(at: live, in: dir)
     }
 
     private func pruneOldLogs(in dir: URL) {
@@ -111,6 +137,7 @@ final class DebugLogger: @unchecked Sendable {
                 return d1 > d2
             }
 
+        // The live file is the tenth, so nine archives are kept alongside it.
         let keep = maxLogFiles - 1
         for url in archives.dropFirst(keep) {
             try? FileManager.default.removeItem(at: url)
@@ -118,15 +145,13 @@ final class DebugLogger: @unchecked Sendable {
     }
 
     private func closeLog() {
-        guard let handle = fileHandle else { return }
-        let footer = "--- GlucoseBar debug log closed \(isoNow()) ---\n"
-        handle.write(Data(footer.utf8))
-        try? handle.close()
-        fileHandle = nil
+        guard fileHandle != nil else { return }
+        write("--- GlucoseBar debug log closed \(isoNow()) ---\n")
+        closeLogFile()
     }
 
     private func write(_ message: String, category: String, level: OSLogType) {
-        guard let handle = fileHandle else { return }
+        guard fileHandle != nil else { return }
         let levelTag: String
         switch level {
         case .debug:   levelTag = "DEBUG  "
@@ -139,7 +164,40 @@ final class DebugLogger: @unchecked Sendable {
         // the artefact users attach to public issue reports, so it has to be safe
         // even for a caller that bypasses the logging extension.
         let line = "\(isoNow()) [\(levelTag)] [\(category)] \(LogRedactor.redact(message))\n"
-        handle.write(Data(line.utf8))
+        write(line)
+    }
+
+    /// Appends one formatted record, rotating first if the current file is at
+    /// its cap.
+    ///
+    /// This goes through the throwing API deliberately. `FileHandle.write(_:)`
+    /// raises an *Objective-C* exception when the write syscall fails — disk
+    /// full, volume pulled — and Swift cannot catch that: it unwinds straight off
+    /// the logging queue and aborts the process. That is how build 118 died on
+    /// 2026-11-28: SIGABRT on this very queue, mid-line, on a full disk.
+    /// A failed write now drops the file sink for the rest of the session
+    /// instead; OSLog still receives every line.
+    private func write(_ text: String) {
+        guard fileHandle != nil else { return }
+        rotateIfNeeded()
+        guard let handle = fileHandle else { return }
+
+        let data = Data(text.utf8)
+        do {
+            try handle.write(contentsOf: data)
+            bytesWritten += data.count
+        } catch {
+            closeLogFile()
+        }
+    }
+
+    /// Drops the file sink, after the closing line or after a write has failed.
+    /// `currentLogURL` stays set either way: the file is still on disk, and the
+    /// debug settings pane points users at it.
+    private func closeLogFile() {
+        try? fileHandle?.close()
+        fileHandle = nil
+        bytesWritten = 0
     }
 
     private func isoNow() -> String {
