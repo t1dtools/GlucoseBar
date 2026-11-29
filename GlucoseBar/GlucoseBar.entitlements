@@ -8,8 +8,16 @@
 	  the app silently falls back to the deprecated login keychain. The app is
 	  sandboxed (ENABLE_APP_SANDBOX), and a sandboxed app needs this before the
 	  system will let it use its own access group.
+
+	  The key is deliberately unprefixed. `keychain-access-groups` is the macOS
+	  entitlement (SecItem.h, and every sandboxed Mac app's signature); the
+	  sandbox-style spelling `com.apple.security.keychain-access-groups` is not a
+	  macOS entitlement at all, and App Store Connect rejected the 2026-11-29
+	  upload over it: "Invalid Code Signing Entitlements ... is not supported on
+	  macOS". The Mac Team Store profile grants `HAR373MZHM.*`, which covers the
+	  group below.
 	-->
-	<key>com.apple.security.keychain-access-groups</key>
+	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)t1d.tools.GlucoseBar</string>
 	</array>
